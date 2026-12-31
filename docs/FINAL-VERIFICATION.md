@@ -49,7 +49,19 @@
 
 Матрица `build.yml` сокращена до Linux x64 и Windows x64 (macOS отложена до 2032, Android требует SDK/NDK и собирается локально по [`BUILDING-AND-SIGNING.md`](BUILDING-AND-SIGNING.md)).
 
-<!-- CURRENT_CI -->
+Коммит `fe72b16`.
+
+| Workflow | Run | Результат | Что подтверждено |
+| --- | --- | --- | --- |
+| CI (`ci.yml`, push) | [52993813913](https://github.com/AnskillMer/Tauri-Studio/actions/runs/52993813913) | success (оба job'а) | `npm ci`, `npm run typecheck`, `npm test` (36 тестов), `npm run build`; отдельный job — `cargo check` на Ubuntu 22.04 с системными зависимостями Tauri |
+| Build desktop bundles (`build.yml`, workflow_dispatch) | [52993840085](https://github.com/AnskillMer/Tauri-Studio/actions/runs/52993840085) | success (Linux x64 и Windows x64) | `npm run tauri build` на runner'ах GitHub с новой матрицей без macOS |
+
+Артефакты новой сборки (хранятся 14 дней):
+
+- **Linux x64** (`tauri-studio-0.1.0-linux-x64`): .deb, .rpm, .AppImage.
+- **Windows x64** (`tauri-studio-0.1.0-windows-x64`): NSIS-установщик и .msi.
+
+Пакеты, как и ранее, собраны **без подписи**; macOS-артефакт в этой сборке не создаётся.
 
 ## Что не проверялось
 
