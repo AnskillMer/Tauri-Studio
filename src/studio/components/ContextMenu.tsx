@@ -25,8 +25,8 @@ const MENU_MARGIN = 8;
 /**
  * Floating context menu rendered in a portal at the pointer position.
  * Clamps/flips inside the viewport, closes on Escape, outside pointerdown,
- * scroll, resize, blur or another context menu request, and supports
- * ArrowUp / ArrowDown / Enter navigation.
+ * scroll outside the menu, resize, blur or another context menu request, and
+ * supports ArrowUp / ArrowDown / Enter navigation.
  */
 export function ContextMenu({ request, onClose }: { request: ContextMenuRequest; onClose: () => void }) {
   const menuRef = useRef<HTMLDivElement>(null);
@@ -83,18 +83,23 @@ export function ContextMenu({ request, onClose }: { request: ContextMenuRequest;
       }
     };
     const onDismiss = () => onClose();
+    const onScroll = (event: Event) => {
+      // Прокрутка самого меню (длинные списки пунктов) не должна его закрывать.
+      if (event.target instanceof Node && menuRef.current?.contains(event.target)) return;
+      onClose();
+    };
     window.addEventListener('pointerdown', onPointerDown, true);
     window.addEventListener('keydown', onKeyDown, true);
     window.addEventListener('resize', onDismiss);
     window.addEventListener('blur', onDismiss);
-    window.addEventListener('scroll', onDismiss, true);
+    window.addEventListener('scroll', onScroll, true);
     window.addEventListener('contextmenu', onDismiss, true);
     return () => {
       window.removeEventListener('pointerdown', onPointerDown, true);
       window.removeEventListener('keydown', onKeyDown, true);
       window.removeEventListener('resize', onDismiss);
       window.removeEventListener('blur', onDismiss);
-      window.removeEventListener('scroll', onDismiss, true);
+      window.removeEventListener('scroll', onScroll, true);
       window.removeEventListener('contextmenu', onDismiss, true);
     };
   }, [actionable, activeIndex, onClose, request.entries]);
