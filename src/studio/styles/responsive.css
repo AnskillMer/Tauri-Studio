@@ -1,0 +1,547 @@
+/* ==========================================================================
+   Плотность интерфейса и адаптивность под узкие окна
+   ========================================================================== */
+
+/* ---------- Компактная плотность ---------- */
+.app[data-density='compact'] {
+  --topbar-h: 40px;
+  --viewbar-h: 36px;
+}
+
+[data-density='compact'] .topbar {
+  gap: 8px;
+  padding: 0 10px;
+}
+
+[data-density='compact'] .brand-mark {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+}
+
+[data-density='compact'] .brand-name {
+  font-size: 13.5px;
+}
+
+[data-density='compact'] .menu-trigger {
+  height: 26px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+
+[data-density='compact'] .project-title,
+[data-density='compact'] .top-search,
+[data-density='compact'] .top-actions .btn {
+  height: 27px;
+}
+
+[data-density='compact'] .top-actions .icon-btn {
+  width: 27px !important;
+  height: 27px !important;
+}
+
+[data-density='compact'] .view-bar {
+  padding: 0 8px;
+}
+
+[data-density='compact'] .screen-tab {
+  height: 26px;
+}
+
+[data-density='compact'] .panel-tabs {
+  height: 33px;
+  padding: 3px 4px;
+}
+
+[data-density='compact'] .panel-tab {
+  height: 26px;
+}
+
+[data-density='compact'] .panel-scroll {
+  padding: 8px 8px 16px;
+}
+
+[data-density='compact'] .panel-scroll > * + * {
+  margin-top: 6px;
+}
+
+[data-density='compact'] .side-section-head,
+[data-density='compact'] .inspector-section-head {
+  min-height: 30px;
+}
+
+[data-density='compact'] .side-section-body {
+  padding: 8px 9px 9px;
+}
+
+[data-density='compact'] .inspector-section-body {
+  padding: 8px 9px 9px;
+}
+
+[data-density='compact'] .hier-row {
+  min-height: 26px;
+}
+
+[data-density='compact'] .view-toolbar {
+  min-height: 35px;
+  padding: 3px 8px;
+}
+
+[data-density='compact'] .design-footer {
+  height: 22px;
+}
+
+[data-density='compact'] .bottom-head {
+  height: 30px;
+}
+
+[data-density='compact'] .statusbar {
+  height: 23px;
+  font-size: 10.5px;
+}
+
+[data-density='compact'] .status-btn {
+  height: 19px;
+}
+
+[data-density='compact'] .logic-sidebar-head {
+  padding: 9px 10px 7px;
+}
+
+[data-density='compact'] .btn-sm {
+  height: 24px;
+}
+
+/* ==========================================================================
+   Широкий десктоп с уменьшенным окном
+   ========================================================================== */
+@media (max-width: 1280px) {
+  .topbar {
+    gap: 8px;
+  }
+
+  .top-actions .btn-label {
+    display: none;
+  }
+
+  .top-actions .btn {
+    width: 30px;
+    padding: 0;
+  }
+
+  .top-actions .btn-primary {
+    width: auto;
+    padding: 0 10px;
+  }
+
+  .project-file-name,
+  .view-meta {
+    display: none;
+  }
+
+  .top-search {
+    width: 148px;
+  }
+
+  .top-search > span {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .project-title {
+    flex: 1 1 180px;
+    max-width: 260px;
+  }
+}
+
+/* ==========================================================================
+   Небольшой ноутбук / планшет в горизонтальной ориентации
+   ========================================================================== */
+@media (max-width: 1024px) {
+  .brand-name,
+  .brand .version {
+    display: none;
+  }
+
+  .topbar {
+    gap: 6px;
+    padding: 0 8px;
+  }
+
+  .top-search {
+    justify-content: center;
+    width: 30px;
+    padding: 0;
+  }
+
+  .top-search > span,
+  .top-search kbd {
+    display: none;
+  }
+
+  .top-actions .top-separator {
+    display: none;
+  }
+
+  .project-title {
+    flex: 1 1 140px;
+    max-width: 220px;
+  }
+
+  .view-bar {
+    gap: 6px;
+    padding: 0 8px;
+  }
+
+  .screen-tab {
+    max-width: 168px;
+  }
+
+  .design-footer > span:nth-child(2) {
+    display: none;
+  }
+}
+
+/* ==========================================================================
+   Планшетная ширина: боковым панелям не хватает места рядом с холстом,
+   поэтому они складываются в колонку, а рабочая область прокручивается.
+   Размеры заданы явно (inline-стили перекрываются через !important).
+   ========================================================================== */
+@media (max-width: 900px) {
+  .workspace {
+    flex-direction: column;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .left-panel,
+  .right-panel {
+    width: 100% !important;
+    flex: none;
+    border-left: 0;
+    border-right: 0;
+  }
+
+  .left-panel {
+    height: 40vh !important;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .right-panel {
+    height: 46vh !important;
+    border-top: 1px solid var(--border);
+  }
+
+  .center-panel {
+    flex: none;
+    height: 74vh;
+    min-height: 420px;
+  }
+
+  .splitter,
+  .panel-rail {
+    display: none;
+  }
+
+  .bottom-panel {
+    height: 34vh !important;
+    max-height: 300px;
+  }
+}
+
+/* ==========================================================================
+   Узкое окно: верхняя панель в две строки, панели остаются боковыми
+   ========================================================================== */
+@media (max-width: 760px) {
+  .topbar {
+    flex-wrap: wrap;
+    height: auto;
+    min-height: var(--topbar-h);
+    padding: 6px 8px;
+    row-gap: 6px;
+    column-gap: 6px;
+  }
+
+  .brand {
+    order: 1;
+  }
+
+  .top-actions {
+    order: 2;
+    gap: 2px;
+  }
+
+  .menubar {
+    order: 3;
+    flex: 0 1 auto;
+  }
+
+  .project-title {
+    order: 4;
+    flex: 1 1 90px;
+    min-width: 70px;
+    max-width: none;
+  }
+
+  .menu-trigger {
+    padding: 0 7px;
+  }
+
+  .view-bar {
+    flex-wrap: wrap;
+    height: auto;
+    min-height: var(--viewbar-h);
+    padding: 6px 8px;
+    row-gap: 6px;
+  }
+
+  .view-switch {
+    order: 1;
+  }
+
+  .view-bar-right {
+    order: 2;
+    margin-left: auto;
+  }
+
+  .screen-tabs {
+    order: 3;
+    flex: 1 1 100%;
+    height: 32px;
+  }
+
+  .screen-tab {
+    max-width: 150px;
+  }
+
+  .screen-tab-name {
+    max-width: 96px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .statusbar {
+    font-size: 10.5px;
+  }
+
+  .status-left .status-item:nth-of-type(n + 2),
+  .status-left .status-divider:nth-of-type(n + 3) {
+    display: none;
+  }
+
+  .status-item {
+    padding: 0 3px;
+  }
+
+  .panel-scroll {
+    padding: 8px 8px 16px;
+  }
+
+  .logic-sidebar {
+    width: 240px;
+  }
+
+  .design-footer {
+    gap: 8px;
+    font-size: 10px;
+  }
+
+  .design-footer > span:last-child {
+    display: none;
+  }
+
+  .preview-view-bar {
+    padding: 6px 8px;
+  }
+
+  .preview-view-note {
+    display: none;
+  }
+
+  /* Модалки занимают почти всё окно */
+  .modal-backdrop {
+    padding: 10px;
+  }
+
+  .modal {
+    max-height: calc(100dvh - 20px);
+  }
+
+  .modal-head {
+    padding: 12px 13px 10px;
+  }
+
+  .modal-foot {
+    flex-wrap: wrap;
+    padding: 10px 13px;
+  }
+
+  .modal-foot-note {
+    flex: 1 1 100%;
+  }
+
+  .modal-foot-actions {
+    margin-left: auto;
+  }
+
+  .build-config,
+  .build-output,
+  .project-center-main,
+  .project-center-side,
+  .signing-editor,
+  .signing-sidebar,
+  .extensions-layout,
+  .shortcuts-grid {
+    padding-left: 11px;
+    padding-right: 11px;
+  }
+
+  .build-targets {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ==========================================================================
+   Телефонная ширина: модалки на весь экран, минимум лишних элементов
+   в верхней панели, логика и подписи в одну колонку
+   ========================================================================== */
+@media (max-width: 560px) {
+  .top-actions .icon-btn,
+  .top-actions .top-separator {
+    display: none;
+  }
+
+  .top-actions .btn {
+    width: 28px;
+  }
+
+  .top-actions .btn-primary {
+    width: auto;
+    padding: 0 8px;
+    font-size: 11.5px;
+  }
+
+  .modal-backdrop {
+    padding: 0;
+  }
+
+  .modal {
+    width: 100vw;
+    max-width: 100vw;
+    height: 100dvh;
+    max-height: 100dvh;
+    border: 0;
+    border-radius: 0;
+  }
+
+  .global-search-modal {
+    align-self: flex-start;
+    width: 100%;
+    height: auto;
+    max-height: 78dvh;
+    margin-top: 0;
+    border-bottom: 1px solid var(--border-2);
+    border-radius: 0 0 var(--r-xl) var(--r-xl);
+  }
+
+  .preview-layout {
+    height: 100%;
+  }
+
+  .view-switch button {
+    padding: 0 7px;
+  }
+
+  .view-switch button > span {
+    font-size: 11px;
+  }
+
+  .panel-scroll,
+  .right-panel-body {
+    padding-left: 7px;
+    padding-right: 7px;
+  }
+
+  .logic-view {
+    flex-direction: column;
+    overflow-y: auto;
+  }
+
+  .logic-sidebar {
+    width: 100%;
+    max-height: 38%;
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .logic-main {
+    flex: none;
+    min-height: 60%;
+  }
+
+  .signing-create-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .inspector-item {
+    grid-template-columns: 78px minmax(0, 1fr);
+  }
+
+  .design-footer {
+    height: auto;
+    min-height: 25px;
+    padding: 3px 8px;
+    white-space: normal;
+  }
+
+  .design-footer > span:first-child {
+    flex: 1 1 auto;
+  }
+
+  .preview-log {
+    max-height: 40%;
+  }
+
+  .status-right .status-divider,
+  .status-right .status-btn:last-child {
+    display: none;
+  }
+}
+
+/* Очень узкие окна: прячем подпись кнопки сборки недоступна, поэтому
+   уменьшаем отступы и шрифт меню */
+@media (max-width: 400px) {
+  .menu-trigger {
+    padding: 0 5px;
+    font-size: 11.5px;
+  }
+
+  .topbar {
+    padding: 6px 6px;
+  }
+
+  .modal-title h2 {
+    font-size: 14px;
+  }
+
+  .modal-title p {
+    font-size: 11px;
+  }
+}
+
+/* Уважение к настройке «уменьшить движение» */
+@media (prefers-reduced-motion: reduce) {
+  .app *,
+  .modal-backdrop,
+  .modal {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

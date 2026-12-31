@@ -1,0 +1,1044 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+//! Native backend of Tauri Studio 0.1.0.
+//!
+//! Commands:
+//! * `read_text_file` / `write_text_file` — project files for the save/open flow.
+//! * `project_sha256` — integrity hash of the project JSON.
+//! * `inspect_build_environment` — real toolchain checks for a target platform.
+//! * `run_platform_build` — generates a standalone Tauri 2 project from the
+//!   current visual project and runs the real Tauri CLI build commands.
+//! * `verify_signing_setup` — checks that the user's own signing material is
+//!   reachable (never generates keys or certificates).
+
+use serde::{Deserialize, Serialize};
+use std::path::{Component, Path, PathBuf};
+use std::process::Command;
+use std::time::Instant;
+
+const MAX_TEXT_FILE_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_ARTIFACTS: usize = 80;
+const MAX_ARTIFACT_SCAN_DEPTH: usize = 9;
+
+/* -------------------------------------------------------------------------- */
+/*  Shared types                                                              */
+/* -------------------------------------------------------------------------- */
+
+#[derive(Serialize)]
+struct Check {
+    name: String,
+    available: bool,
+    detail: String,
+}
+
+#[derive(Serialize)]
+struct EnvironmentReport {
+    host: String,
+    checks: Vec<Check>,
+    guidance: Vec<String>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct BuildSigning {
+    windows_thumbprint: Option<String>,
+    macos_identity: Option<String>,
+    apple_id: Option<String>,
+    apple_password: Option<String>,
+    apple_team_id: Option<String>,
+    android_keystore: Option<String>,
+    android_keystore_password: Option<String>,
+    android_key_alias: Option<String>,
+    android_key_password: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BuildFile {
+    path: String,
+    contents: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BuildRequest {
+    target: String,
+    format: String,
+    project_name: String,
+    identifier: String,
+    app_version: String,
+    #[serde(default)]
+    author: String,
+    #[serde(default)]
+    description: String,
+    window_width: u32,
+    window_height: u32,
+    #[serde(default)]
+    debug: bool,
+    #[serde(default)]
+    clean: bool,
+    files: Vec<BuildFile>,
+    signing: Option<BuildSigning>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Artifact {
+    name: String,
+    path: String,
+    relative: String,
+    size_bytes: u64,
+    is_directory: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BuildResult {
+    success: bool,
+    exit_code: Option<i32>,
+    log: String,
+    project_dir: String,
+    artifacts_dir: String,
+    artifacts: Vec<Artifact>,
+    notes: Vec<String>,
+    duration_ms: u64,
+    target: String,
+    format: String,
+    incremental: bool,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct SigningCheck {
+    windows_thumbprint: Option<String>,
+    macos_identity: Option<String>,
+    android_keystore: Option<String>,
+    android_keystore_password: Option<String>,
+    android_key_alias: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SigningCheckResult {
+    ok: bool,
+    detail: String,
+}
+
+/* -------------------------------------------------------------------------- */
+/*  File commands                                                             */
+/* -------------------------------------------------------------------------- */
+
+#[tauri::command]
+fn write_text_file(path: String, contents: String) -> Result<(), String> {
+    let target = PathBuf::from(&path);
+    if path.trim().is_empty() {
+        return Err("Не указан путь для сохранения файла.".into());
+    }
+    if let Some(parent) = target.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("Не удалось создать папку {}: {e}", parent.display()))?;
+        }
+    }
+    std::fs::write(&target, contents).map_err(|e| format!("Не удалось записать файл {}: {e}", target.display()))
+}
+
+#[tauri::command]
+fn read_text_file(path: String) -> Result<String, String> {
+    let target = PathBuf::from(&path);
+    let meta = std::fs::metadata(&target).map_err(|e| format!("Не удалось открыть файл {}: {e}", target.display()))?;
+    if !meta.is_file() {
+        return Err("Выбранный путь не является файлом.".into());
+    }
+    if meta.len() > MAX_TEXT_FILE_BYTES {
+        return Err("Файл больше 64 МБ — такой проект слишком велик для текстового редактора Tauri Studio.".into());
+    }
+    std::fs::read_to_string(&target).map_err(|e| format!("Не удалось прочитать файл {}: {e}", target.display()))
+}
+
+#[tauri::command]
+fn project_sha256(contents: String) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(contents.as_bytes());
+    format!("{:x}", digest)
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Environment inspection                                                    */
+/* -------------------------------------------------------------------------- */
+
+fn host_name() -> &'static str {
+    if cfg!(target_os = "windows") {
+        "windows"
+    } else if cfg!(target_os = "macos") {
+        "macos"
+    } else {
+        "linux"
+    }
+}
+
+fn run_capture(program: &str, args: &[&str]) -> Result<(bool, String), std::io::Error> {
+    let output = Command::new(program).args(args).output()?;
+    let mut text = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    if text.is_empty() {
+        text = stderr;
+    } else if !stderr.is_empty() {
+        text.push('\n');
+        text.push_str(&stderr);
+    }
+    Ok((output.status.success(), text))
+}
+
+fn command_exists(program: &str, args: &[&str]) -> bool {
+    run_capture(program, args).map(|(ok, _)| ok).unwrap_or(false)
+}
+
+fn first_line(text: &str) -> String {
+    text.lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("")
+        .chars()
+        .take(160)
+        .collect()
+}
+
+fn tool_check(name: &str, program: &str, args: &[&str], purpose: &str) -> Check {
+    match run_capture(program, args) {
+        Ok((true, text)) => Check {
+            name: name.into(),
+            available: true,
+            detail: format!("{} · {}", first_line(&text), purpose),
+        },
+        Ok((false, text)) => Check {
+            name: name.into(),
+            available: false,
+            detail: format!("Команда `{program}` вернула ошибку: {}. {}", first_line(&text), purpose),
+        },
+        Err(_) => Check {
+            name: name.into(),
+            available: false,
+            detail: format!("`{program}` не найден в PATH. {purpose}"),
+        },
+    }
+}
+
+fn env_path_check(name: &str, vars: &[&str], purpose: &str) -> (Check, Option<PathBuf>) {
+    for var in vars {
+        if let Ok(value) = std::env::var(var) {
+            let trimmed = value.trim().to_string();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let path = PathBuf::from(&trimmed);
+            if path.exists() {
+                return (
+                    Check {
+                        name: name.into(),
+                        available: true,
+                        detail: format!("{var}={trimmed}. {purpose}"),
+                    },
+                    Some(path),
+                );
+            }
+            return (
+                Check {
+                    name: name.into(),
+                    available: false,
+                    detail: format!("{var}={trimmed}, но папка не существует. {purpose}"),
+                },
+                None,
+            );
+        }
+    }
+    (
+        Check {
+            name: name.into(),
+            available: false,
+            detail: format!("Переменная {} не задана. {purpose}", vars.join(" / ")),
+        },
+        None,
+    )
+}
+
+fn inspect_environment(target: &str) -> EnvironmentReport {
+    let mut checks = vec![
+        tool_check("Node.js", "node", &["--version"], "Среда выполнения для Vite и сборки frontend."),
+        tool_check("npm", "npm", &["--version"], "Установка зависимостей сгенерированного приложения."),
+        tool_check("Rust / Cargo", "cargo", &["--version"], "Компиляция нативного приложения Tauri."),
+        tool_check("rustc", "rustc", &["--version"], "Компилятор Rust."),
+        tool_check("Tauri CLI", "cargo", &["tauri", "--version"], "Нужна команда `cargo tauri` (cargo install tauri-cli --version '^2')."),
+    ];
+    let mut guidance: Vec<String> = Vec::new();
+
+    match target {
+        "android" => {
+            let (sdk_check, sdk_path) = env_path_check(
+                "Android SDK",
+                &["ANDROID_HOME", "ANDROID_SDK_ROOT"],
+                "Укажите путь к Android SDK.",
+            );
+            checks.push(sdk_check);
+            checks.push(tool_check("Java (JDK)", "java", &["-version"], "JDK, совместимый с Android Gradle Plugin."));
+            let ndk_from_env = std::env::var("NDK_HOME").ok().filter(|v| !v.trim().is_empty())
+                .or_else(|| std::env::var("ANDROID_NDK_HOME").ok().filter(|v| !v.trim().is_empty()));
+            if let Some(ndk) = ndk_from_env {
+                let exists = PathBuf::from(&ndk).exists();
+                checks.push(Check {
+                    name: "Android NDK".into(),
+                    available: exists,
+                    detail: if exists {
+                        format!("NDK_HOME={ndk}. Установите NDK через Android SDK Manager. ")
+                    } else {
+                        format!("NDK_HOME={ndk}, но папка не существует.")
+                    },
+                });
+            } else {
+                // Tauri's Android Gradle build can pick the NDK bundled with the SDK;
+                // report whether the SDK contains an ndk/ directory.
+                let bundled = sdk_path.as_ref().map(|sdk| sdk.join("ndk").is_dir()).unwrap_or(false);
+                checks.push(Check {
+                    name: "Android NDK".into(),
+                    available: bundled,
+                    detail: if bundled {
+                        "Папка ndk найдена внутри Android SDK. Убедитесь, что установлена версия NDK, совместимая с текущим Tauri.".into()
+                    } else {
+                        "NDK_HOME / ANDROID_NDK_HOME не заданы, а папка ndk внутри Android SDK не найдена. Установите NDK через Android SDK Manager.".into()
+                    },
+                });
+            }
+            checks.push(tool_check("adb", "adb", &["version"], "Необязательно: отладка и установка APK на устройство."));
+            guidance.push("Установите Android Studio, Android SDK Platform, Build-Tools, NDK и JDK 17+; задайте ANDROID_HOME (или ANDROID_SDK_ROOT) и NDK_HOME.".into());
+            guidance.push("Tauri Studio при первой сборке выполнит `cargo tauri android init` в папке сборки автоматически. Для подписи release-сборки укажите собственный keystore в менеджере подписей.".into());
+        }
+        "ios" => {
+            if cfg!(target_os = "macos") {
+                checks.push(Check { name: "macOS host".into(), available: true, detail: format!("Текущая ОС: macOS. Сборка iOS доступна только на macOS.") });
+            } else {
+                checks.push(Check { name: "macOS host".into(), available: false, detail: format!("Текущая ОС: {}. Сборка iOS возможна только на macOS с Xcode.", host_name()) });
+            }
+            checks.push(tool_check("Xcode", "xcodebuild", &["-version"], "Полная установка Xcode и Command Line Tools."));
+            checks.push(tool_check("iOS SDK", "xcrun", &["--sdk", "iphoneos", "--show-sdk-path"], "Установленный iOS SDK."));
+            guidance.push("Для iOS нужны macOS, Xcode, iOS SDK, действующий сертификат Apple Distribution и provisioning profile.".into());
+            guidance.push("Tauri CLI компилирует и подписывает приложение. Экспорт IPA в App Store Connect / TestFlight / Ad Hoc выполняется через Xcode Organizer (Archive → Distribute App); если IPA не появился в каталоге результатов, откройте созданный Xcode-проект и завершите экспорт там.".into());
+        }
+        "windows" | "macos" | "linux" => {
+            let matches = target == host_name();
+            checks.push(Check {
+                name: "Совпадение host/target".into(),
+                available: matches,
+                detail: format!("Текущая ОС: {}; запрошенная цель: {}. {}", host_name(), target, if matches { "Сборка может выполняться локально." } else { "Desktop-пакеты собираются только на целевой ОС — используйте соответствующую машину или CI runner." }),
+            });
+            if target == "windows" {
+                let msvc_env = std::env::var("VCINSTALLDIR").is_ok() || std::env::var("VisualStudioVersion").is_ok();
+                let cl = command_exists("where", &["cl.exe"]);
+                checks.push(Check {
+                    name: "MSVC Build Tools".into(),
+                    available: msvc_env || cl,
+                    detail: if msvc_env { "Обнаружены переменные среды Visual Studio (VCINSTALLDIR / VisualStudioVersion).".into() } else if cl { "cl.exe найден в PATH (окружение разработчика Visual Studio запущено).".into() } else { "Не найдены Visual Studio Build Tools с workload «Разработка классических приложений на C++» (проверялись переменные среды и cl.exe в PATH).".into() },
+                });
+                if cfg!(target_os = "windows") {
+                    let webview2 = run_capture(
+                        "reg",
+                        &["query", r"HKLM\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}", "/v", "pv"],
+                    )
+                    .map(|(ok, text)| ok || text.contains("pv"))
+                    .unwrap_or(false);
+                    checks.push(Check {
+                        name: "WebView2 Runtime".into(),
+                        available: webview2,
+                        detail: if webview2 { "WebView2 Runtime установлен (запись найдена в реестре).".into() } else { "Запись WebView2 Runtime в реестре не найдена. Установите Microsoft Edge WebView2 Runtime.".into() },
+                    });
+                }
+                guidance.push("Для Windows установите Visual Studio Build Tools с workload «Разработка классических приложений на C++», WebView2 Runtime и Rust MSVC toolchain.".into());
+                guidance.push("MSI и NSIS EXE собираются командой `cargo tauri build --bundles msi` / `nsis`. Для подписи укажите thumbprint собственного сертификата Code Signing из хранилища Windows.".into());
+            }
+            if target == "macos" {
+                checks.push(tool_check("Xcode Command Line Tools", "xcodebuild", &["-version"], "Xcode и macOS SDK."));
+                checks.push(tool_check("codesign", "codesign", &["--version"], "Подпись приложения (если используется собственный сертификат)."));
+                guidance.push("Для macOS установите Xcode и Command Line Tools. Для распространения вне App Store подпишите приложение своим Developer ID Application сертификатом и при необходимости выполните notarization.".into());
+                guidance.push("APP, DMG и PKG собираются командами `cargo tauri build --bundles app` / `dmg` / `pkg`. Формат PKG требует настроенного бандлера `pkg` и macOS-инструментов.".into());
+            }
+            if target == "linux" {
+                checks.push(tool_check("pkg-config", "pkg-config", &["--version"], "Поиск системных библиотек при компиляции."));
+                checks.push(Check {
+                    name: "WebKitGTK 4.1".into(),
+                    available: command_exists("pkg-config", &["--exists", "webkit2gtk-4.1"]),
+                    detail: "Системный пакет webkit2gtk-4.1 (или webkit2gtk-4.0 для старых дистрибутивов).".into(),
+                });
+                checks.push(Check {
+                    name: "GTK 3".into(),
+                    available: command_exists("pkg-config", &["--exists", "gtk+-3.0"]),
+                    detail: "Системный пакет libgtk-3-dev.".into(),
+                });
+                checks.push(tool_check("dpkg-deb", "dpkg-deb", &["--version"], "Сборка формата DEB."));
+                checks.push(tool_check("rpmbuild", "rpmbuild", &["--version"], "Сборка формата RPM."));
+                guidance.push("На Linux установите системные пакеты: libwebkit2gtk-4.1-dev, build-essential, curl, wget, file, libxdo-dev, libssl-dev, libayatana-appindicator3-dev, librsvg2-dev, а также patchelf.".into());
+                guidance.push("AppImage собирается Tauri CLI автоматически (инструмент AppImage загружается CLI при необходимости). Для RPM нужен пакет rpm-build.".into());
+            }
+            if !matches {
+                guidance.push("Tauri desktop bundle собирается на соответствующей целевой ОС. Используйте Windows для Windows, macOS для macOS и Linux для Linux либо настройте CI runner нужной ОС.".into());
+            }
+        }
+        _ => {
+            checks.push(Check { name: "Целевая платформа".into(), available: false, detail: format!("Неизвестная цель «{target}».") });
+        }
+    }
+
+    if checks.iter().any(|check| !check.available) {
+        guidance.push("Отсутствующие инструменты не устанавливаются автоматически. Установите их, перезапустите терминал/IDE при необходимости и повторите проверку.".into());
+    }
+    if target == "android" || target == "ios" {
+        guidance.push("Мобильные цели также требуют Rust-таргеты для мобильных платформ; `cargo tauri android init` / `cargo tauri ios init` подскажут, какие `rustup target add` выполнить, если их нет.".into());
+    }
+    EnvironmentReport { host: host_name().into(), checks, guidance }
+}
+
+#[tauri::command]
+async fn inspect_build_environment(target: String) -> Result<EnvironmentReport, String> {
+    tauri::async_runtime::spawn_blocking(move || inspect_environment(&target))
+        .await
+        .map_err(|e| format!("Не удалось выполнить проверку окружения: {e}"))
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Signing verification                                                      */
+/* -------------------------------------------------------------------------- */
+
+fn verify_signing(target: &str, signing: &SigningCheck) -> SigningCheckResult {
+    match target {
+        "windows" => {
+            let thumbprint = signing.windows_thumbprint.as_deref().unwrap_or("").trim().to_ascii_uppercase();
+            if thumbprint.is_empty() {
+                return SigningCheckResult { ok: false, detail: "Не указан thumbprint сертификата Code Signing.".into() };
+            }
+            if thumbprint.len() != 40 || !thumbprint.chars().all(|c| c.is_ascii_hexdigit()) {
+                return SigningCheckResult { ok: false, detail: "Thumbprint сертификата должен состоять из 40 шестнадцатеричных символов (SHA-1 отпечаток сертификата Windows).".into() };
+            }
+            if !cfg!(target_os = "windows") {
+                return SigningCheckResult { ok: false, detail: format!("Проверка хранилища сертификатов Windows возможна только на Windows (текущая ОС: {}). Формат thumbprint корректен.", host_name()) };
+            }
+            let script = format!(
+                "$c = Get-Item -Path 'Cert:\\CurrentUser\\My\\{t}' -ErrorAction SilentlyContinue; if (-not $c) {{ $c = Get-Item -Path 'Cert:\\LocalMachine\\My\\{t}' -ErrorAction SilentlyContinue }}; if ($c) {{ Write-Output ($c.Subject + '|' + $c.NotAfter.ToString('yyyy-MM-dd') + '|' + $c.HasPrivateKey) }} else {{ exit 3 }}",
+                t = thumbprint
+            );
+            match run_capture("powershell", &["-NoProfile", "-NonInteractive", "-Command", &script]) {
+                Ok((true, text)) if !text.trim().is_empty() => {
+                    let parts: Vec<&str> = text.trim().split('|').collect();
+                    let subject = parts.first().copied().unwrap_or("");
+                    let not_after = parts.get(1).copied().unwrap_or("?");
+                    let has_key = parts.get(2).copied().unwrap_or("False").eq_ignore_ascii_case("true");
+                    SigningCheckResult {
+                        ok: has_key,
+                        detail: if has_key {
+                            format!("Сертификат найден в хранилище Windows: {subject}; действует до {not_after}; закрытый ключ доступен.")
+                        } else {
+                            format!("Сертификат найден ({subject}, до {not_after}), но закрытый ключ недоступен для подписи.")
+                        },
+                    }
+                }
+                Ok((_, text)) => SigningCheckResult { ok: false, detail: format!("Сертификат с thumbprint {thumbprint} не найден в хранилищах CurrentUser\\My и LocalMachine\\My. {}", first_line(&text)) },
+                Err(error) => SigningCheckResult { ok: false, detail: format!("Не удалось запустить PowerShell: {error}") },
+            }
+        }
+        "macos" | "ios" => {
+            let identity = signing.macos_identity.as_deref().unwrap_or("").trim();
+            if identity.is_empty() {
+                return SigningCheckResult { ok: false, detail: "Не указано имя identity для подписи (например «Developer ID Application: …» или «Apple Distribution: …»).".into() };
+            }
+            if !cfg!(target_os = "macos") {
+                return SigningCheckResult { ok: false, detail: format!("Проверка связки ключей macOS возможна только на macOS (текущая ОС: {}).", host_name()) };
+            }
+            match run_capture("security", &["find-identity", "-v", "-p", "codesigning"]) {
+                Ok((true, text)) => {
+                    if text.contains(identity) {
+                        SigningCheckResult { ok: true, detail: format!("Identity найден в связке ключей и действителен: {identity}. Срок действия сертификата проверьте в приложении «Связка ключей».") }
+                    } else {
+                        SigningCheckResult { ok: false, detail: format!("В связке ключей нет действительного identity «{identity}». Установите сертификат (.p12) и убедитесь, что он не истёк.") }
+                    }
+                }
+                Ok((_, text)) => SigningCheckResult { ok: false, detail: format!("Не удалось получить список identity: {}", first_line(&text)) },
+                Err(error) => SigningCheckResult { ok: false, detail: format!("Не удалось запустить `security`: {error}") },
+            }
+        }
+        "android" => {
+            let keystore = signing.android_keystore.as_deref().unwrap_or("").trim();
+            let password = signing.android_keystore_password.as_deref().unwrap_or("");
+            let alias = signing.android_key_alias.as_deref().unwrap_or("").trim();
+            if keystore.is_empty() {
+                return SigningCheckResult { ok: false, detail: "Не указан путь к вашему keystore (.jks / .keystore).".into() };
+            }
+            let path = PathBuf::from(keystore);
+            if !path.is_file() {
+                return SigningCheckResult { ok: false, detail: format!("Файл keystore не найден: {}", path.display()) };
+            }
+            if password.is_empty() || alias.is_empty() {
+                return SigningCheckResult { ok: false, detail: "Для проверки keystore укажите пароль хранилища и alias ключа (они не сохраняются).".into() };
+            }
+            // Password is passed as a command argument, never logged or echoed back.
+            match run_capture(
+                "keytool",
+                &["-list", "-keystore", keystore, "-storepass", password, "-alias", alias],
+            ) {
+                Ok((true, _)) => SigningCheckResult { ok: true, detail: format!("Keystore доступен, alias «{alias}» найден. Срок действия ключа проверьте командой `keytool -list -v -keystore <путь> -alias {alias}`.") },
+                Ok((false, text)) => {
+                    let safe = first_line(&text).replace(password, "***");
+                    SigningCheckResult { ok: false, detail: format!("keytool не подтвердил alias «{alias}»: {safe}") }
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => SigningCheckResult { ok: false, detail: "Утилита keytool не найдена в PATH. Она входит в состав JDK (папка bin).".into() },
+                Err(error) => SigningCheckResult { ok: false, detail: format!("Не удалось запустить keytool: {error}") },
+            }
+        }
+        _ => SigningCheckResult { ok: false, detail: "Неизвестная платформа для проверки подписи.".into() },
+    }
+}
+
+#[tauri::command]
+async fn verify_signing_setup(target: String, signing: SigningCheck) -> Result<SigningCheckResult, String> {
+    tauri::async_runtime::spawn_blocking(move || verify_signing(&target, &signing))
+        .await
+        .map_err(|e| format!("Не удалось выполнить проверку подписи: {e}"))
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Build helpers                                                             */
+/* -------------------------------------------------------------------------- */
+
+fn slugify(value: &str, fallback: &str) -> String {
+    let slug: String = value
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' })
+        .collect();
+    let slug = slug.split('-').filter(|part| !part.is_empty()).collect::<Vec<_>>().join("-");
+    if slug.is_empty() { fallback.to_string() } else { slug.chars().take(64).collect() }
+}
+
+/// Writes a file relative to `root`, rejecting absolute paths, parent traversal
+/// and weird prefixes so generated content can never escape the build folder.
+fn write_safe_file(root: &Path, relative: &str, contents: &str) -> Result<(), String> {
+    let rel = Path::new(relative);
+    if relative.trim().is_empty() || rel.is_absolute() {
+        return Err(format!("Недопустимый путь файла сборки: «{relative}»."));
+    }
+    for component in rel.components() {
+        match component {
+            Component::Normal(_) => {}
+            _ => return Err(format!("Путь файла сборки выходит за пределы папки проекта: «{relative}».")),
+        }
+    }
+    let target = root.join(rel);
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("Не удалось создать папку {}: {e}", parent.display()))?;
+    }
+    std::fs::write(&target, contents).map_err(|e| format!("Не удалось записать {}: {e}", target.display()))
+}
+
+/// Runs a command, streaming stdout/stderr into the log. Secrets are passed via
+/// environment variables only and are never written to the log.
+fn run_logged(
+    program: &str,
+    args: &[&str],
+    cwd: &Path,
+    log: &mut String,
+    signing: Option<&BuildSigning>,
+) -> Result<i32, String> {
+    log.push_str(&format!("\n$ {} {}\n", program, args.join(" ")));
+    let mut command = Command::new(program);
+    command.args(args).current_dir(cwd);
+    if let Some(s) = signing {
+        for (key, value) in [
+            ("TAURI_ANDROID_KEYSTORE", s.android_keystore.as_ref()),
+            ("TAURI_ANDROID_KEYSTORE_PASSWORD", s.android_keystore_password.as_ref()),
+            ("TAURI_ANDROID_KEY_ALIAS", s.android_key_alias.as_ref()),
+            ("TAURI_ANDROID_KEY_PASSWORD", s.android_key_password.as_ref()),
+            ("APPLE_SIGNING_IDENTITY", s.macos_identity.as_ref()),
+            ("APPLE_ID", s.apple_id.as_ref()),
+            ("APPLE_PASSWORD", s.apple_password.as_ref()),
+            ("APPLE_TEAM_ID", s.apple_team_id.as_ref()),
+        ] {
+            if let Some(v) = value.as_deref().filter(|v| !v.is_empty()) {
+                command.env(key, v);
+            }
+        }
+    }
+    let output = command
+        .output()
+        .map_err(|e| format!("Не удалось запустить `{program}`: {e}. Убедитесь, что инструмент установлен и доступен в PATH."))?;
+    log.push_str(&String::from_utf8_lossy(&output.stdout));
+    if !output.stderr.is_empty() {
+        log.push_str(&String::from_utf8_lossy(&output.stderr));
+    }
+    if !log.ends_with('\n') {
+        log.push('\n');
+    }
+    Ok(output.status.code().unwrap_or(-1))
+}
+
+fn artifact_extension_ok(path: &Path) -> bool {
+    match path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).as_deref() {
+        Some("exe") | Some("msi") | Some("dmg") | Some("pkg") | Some("deb") | Some("rpm") | Some("apk") | Some("aab") | Some("ipa") | Some("appimage") => true,
+        Some("app") => path.is_dir(),
+        _ => false,
+    }
+}
+
+fn collect_artifacts(root: &Path, dir: &Path, depth: usize, out: &mut Vec<Artifact>) {
+    if depth > MAX_ARTIFACT_SCAN_DEPTH || out.len() >= MAX_ARTIFACTS || !dir.is_dir() {
+        return;
+    }
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(_) => return,
+    };
+    for entry in entries.flatten() {
+        if out.len() >= MAX_ARTIFACTS {
+            break;
+        }
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().to_string();
+        let meta = match entry.metadata() {
+            Ok(meta) => meta,
+            Err(_) => continue,
+        };
+        if meta.is_dir() {
+            if artifact_extension_ok(&path) {
+                out.push(make_artifact(root, &path, &name, 0, true));
+                continue;
+            }
+            // Skip intermediate/cache folders that cannot contain final bundles.
+            if name == "deps" || name == "build" && depth > 4 || name == ".fingerprint" || name == "incremental" {
+                continue;
+            }
+            collect_artifacts(root, &path, depth + 1, out);
+        } else if meta.is_file() && artifact_extension_ok(&path) {
+            out.push(make_artifact(root, &path, &name, meta.len(), false));
+        }
+    }
+}
+
+fn make_artifact(root: &Path, path: &Path, name: &str, size_bytes: u64, is_directory: bool) -> Artifact {
+    Artifact {
+        name: name.to_string(),
+        path: path.display().to_string(),
+        relative: path.strip_prefix(root).map(|p| p.display().to_string()).unwrap_or_else(|_| path.display().to_string()),
+        size_bytes,
+        is_directory,
+    }
+}
+
+fn valid_identifier(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 120
+        && !value.starts_with('.')
+        && !value.ends_with('.')
+        && !value.contains("..")
+        && value.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_')
+}
+
+fn valid_version(value: &str) -> bool {
+    let core = value.split(|c| c == '-' || c == '+').next().unwrap_or("");
+    let parts: Vec<&str> = core.split('.').collect();
+    parts.len() == 3
+        && parts.iter().all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit()))
+        && value.len() <= 40
+        && value.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '+')
+}
+
+fn formats_for(target: &str) -> &'static [&'static str] {
+    match target {
+        "windows" => &["msi", "nsis"],
+        "macos" => &["app", "dmg", "pkg"],
+        "linux" => &["deb", "rpm", "appimage"],
+        "android" => &["apk", "aab"],
+        "ios" => &["ipa"],
+        _ => &[],
+    }
+}
+
+fn tauri_cli_package_json() -> &'static str {
+    r#"{
+  "name": "tauri-studio-generated-app",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "typescript": "^5.6.3",
+    "vite": "^6.0.0"
+  }
+}
+"#
+}
+
+fn index_html(title: &str) -> String {
+    let escaped = title.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;");
+    format!(
+        "<!doctype html>\n<html lang=\"ru\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>{escaped}</title>\n  </head>\n  <body>\n    <div id=\"root\"></div>\n    <script type=\"module\" src=\"/src/main.tsx\"></script>\n  </body>\n</html>\n"
+    )
+}
+
+fn vite_config_js() -> &'static str {
+    "import { defineConfig } from 'vite';\nimport react from '@vitejs/plugin-react';\n\nexport default defineConfig({\n  plugins: [react()],\n  clearScreen: false,\n  server: { port: 1420, strictPort: true },\n});\n"
+}
+
+fn tsconfig_json() -> &'static str {
+    r#"{
+  "compilerOptions": {
+    "target": "ES2022",
+    "useDefineForClassFields": true,
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "skipLibCheck": true,
+    "moduleResolution": "Bundler",
+    "allowImportingTsExtensions": true,
+    "isolatedModules": true,
+    "moduleDetection": "force",
+    "noEmit": true,
+    "jsx": "react-jsx",
+    "strict": true
+  },
+  "include": ["src"]
+}
+"#
+}
+
+fn main_tsx() -> &'static str {
+    "import React from 'react';\nimport { createRoot } from 'react-dom/client';\nimport App from './App';\nimport './style.css';\n\ncreateRoot(document.getElementById('root')!).render(\n  <React.StrictMode>\n    <App />\n  </React.StrictMode>,\n);\n"
+}
+
+fn base_css() -> &'static str {
+    "*, *::before, *::after { box-sizing: border-box; }\nhtml, body, #root { margin: 0; width: 100%; height: 100%; overflow: hidden; }\nbody { font-family: Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; background: #080b14; -webkit-font-smoothing: antialiased; }\nbutton, input, select, textarea { font: inherit; color: inherit; }\n"
+}
+
+fn build_cargo_toml() -> String {
+    format!(
+        r#"[package]
+name = "tauri-studio-app"
+version = "{version}"
+description = "Generated by Tauri Studio 0.1.0"
+authors = ["Tauri Studio"]
+edition = "2021"
+
+[lib]
+name = "tauri_studio_app_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = {{ version = "2", features = [] }}
+
+[dependencies]
+tauri = {{ version = "2", features = [] }}
+serde = {{ version = "1", features = ["derive"] }}
+serde_json = "1"
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]
+"#,
+        version = "0.1.0"
+    )
+}
+
+fn build_lib_rs() -> &'static str {
+    "#[cfg_attr(mobile, tauri::mobile_entry_point)]\npub fn run() {\n    tauri::Builder::default()\n        .run(tauri::generate_context!())\n        .expect(\"error while running Tauri application\");\n}\n"
+}
+
+fn build_main_rs() -> &'static str {
+    "#![cfg_attr(not(debug_assertions), windows_subsystem = \"windows\")]\n\nfn main() {\n    tauri_studio_app_lib::run();\n}\n"
+}
+
+fn app_display_name(project_name: &str) -> String {
+    let trimmed = project_name.trim();
+    if trimmed.is_empty() { "Tauri App".to_string() } else { trimmed.chars().take(80).collect() }
+}
+
+/// Runs the whole generation + build pipeline. Returns `Err` only for invalid
+/// requests or host mismatches; tool failures are reported in `BuildResult`.
+fn run_build(request: BuildRequest) -> Result<BuildResult, String> {
+    let started = Instant::now();
+    let target = request.target.as_str();
+    let format = request.format.as_str();
+    let host = host_name();
+
+    let allowed = formats_for(target);
+    if allowed.is_empty() {
+        return Err(format!("Неизвестная целевая платформа «{target}». Допустимы: windows, macos, linux, android, ios."));
+    }
+    if !allowed.contains(&format) {
+        return Err(format!("Формат «{format}» не поддерживается для платформы {target}. Допустимые форматы: {}.", allowed.join(", ")));
+    }
+    if target == "ios" && host != "macos" {
+        return Err(format!("Сборка iOS возможна только на macOS с Xcode. Текущая ОС: {host}."));
+    }
+    if ["windows", "macos", "linux"].contains(&target) && target != host {
+        return Err(format!("Нельзя достоверно собрать {target}-пакет на хосте {host}. Запустите сборку на целевой ОС или используйте CI runner с этой ОС."));
+    }
+    if request.files.is_empty() {
+        return Err("Не переданы исходные файлы приложения (App.tsx и runtime.tsx).".into());
+    }
+
+    let project_name = app_display_name(&request.project_name);
+    let identifier = request.identifier.trim().to_string();
+    if !valid_identifier(&identifier) || !identifier.contains('.') {
+        return Err("Идентификатор приложения должен выглядеть как com.example.app (латинские буквы, цифры, точки, дефис; минимум одна точка).".into());
+    }
+    let app_version = request.app_version.trim().to_string();
+    if !valid_version(&app_version) {
+        return Err("Версия приложения должна иметь формат SemVer, например 1.0.0.".into());
+    }
+    let width = request.window_width.clamp(320, 7680);
+    let height = request.window_height.clamp(320, 4320);
+
+    // Stable per-application folder so repeated builds reuse Cargo and npm caches.
+    let builds_root = std::env::temp_dir().join("tauri-studio-builds");
+    let dir = builds_root.join(slugify(&identifier, "tauri-app"));
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Не удалось создать папку сборки {}: {e}", dir.display()))?;
+
+    let incremental = dir.join("src-tauri").join("Cargo.toml").is_file();
+    let mut log = String::new();
+    log.push_str(&format!(
+        "Tauri Studio 0.1.0 · менеджер сборки\nПриложение: {project_name} ({identifier}) версии {app_version}\nЦель: {target} · формат: {format} · профиль: {} · хост: {host}\nПапка сборки: {}\nРежим: {}\n",
+        if request.debug { "debug" } else { "release" },
+        dir.display(),
+        if incremental { "повторная сборка в существующей папке" } else { "первичная генерация проекта" }
+    ));
+
+    if request.clean {
+        log.push_str("\nОчистка перед сборкой:\n");
+        for relative in ["src-tauri/target", "dist", "src-tauri/gen"] {
+            let path = dir.join(relative);
+            if path.exists() {
+                match std::fs::remove_dir_all(&path) {
+                    Ok(_) => log.push_str(&format!("  удалено: {relative}\n")),
+                    Err(error) => log.push_str(&format!("  не удалось удалить {relative}: {error}\n")),
+                }
+            }
+        }
+    }
+
+    /* ------------------------- 1. Generated sources ------------------------- */
+    write_safe_file(&dir, "package.json", &tauri_cli_package_json().replace("0.0.0", &app_version))?;
+    write_safe_file(&dir, "index.html", &index_html(&project_name))?;
+    write_safe_file(&dir, "vite.config.ts", vite_config_js())?;
+    write_safe_file(&dir, "tsconfig.json", tsconfig_json())?;
+    write_safe_file(&dir, "src/main.tsx", main_tsx())?;
+    write_safe_file(&dir, "src/style.css", base_css())?;
+    for file in &request.files {
+        write_safe_file(&dir, &file.path, &file.contents)?;
+    }
+    log.push_str(&format!(
+        "\nЗаписаны исходники приложения: {}.\n",
+        request.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>().join(", ")
+    ));
+
+    /* --------------------------- 2. Tauri config ---------------------------- */
+    let mut config = serde_json::json!({
+        "$schema": "https://schema.tauri.app/config/2",
+        "productName": project_name,
+        "version": app_version,
+        "identifier": identifier,
+        "build": {
+            "beforeDevCommand": "npm run dev",
+            "devUrl": "http://localhost:1420",
+            "beforeBuildCommand": "npm run build",
+            "frontendDist": "../dist"
+        },
+        "app": {
+            "windows": [{
+                "title": project_name,
+                "width": width,
+                "height": height,
+                "minWidth": width.min(960),
+                "minHeight": height.min(640),
+                "resizable": true
+            }],
+            "security": { "csp": null }
+        },
+        "bundle": {
+            "active": true,
+            "targets": "all",
+            "category": "DeveloperTool",
+            "shortDescription": if request.description.trim().is_empty() { project_name.clone() } else { request.description.trim().chars().take(120).collect() },
+            "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"]
+        }
+    });
+    if !request.author.trim().is_empty() {
+        config["bundle"]["publisher"] = serde_json::Value::String(request.author.trim().chars().take(80).collect());
+    }
+    if let Some(signing) = request.signing.as_ref() {
+        if let Some(value) = signing.windows_thumbprint.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+            config["bundle"]["windows"] = serde_json::json!({
+                "certificateThumbprint": value,
+                "digestAlgorithm": "sha256",
+                "timestampUrl": "http://timestamp.digicert.com"
+            });
+        }
+        if target == "macos" || target == "ios" {
+            if let Some(value) = signing.macos_identity.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+                config["bundle"]["macOS"] = serde_json::json!({ "signingIdentity": value });
+            }
+        }
+    }
+    write_safe_file(&dir, "src-tauri/tauri.conf.json", &serde_json::to_string_pretty(&config).map_err(|e| e.to_string())?)?;
+    write_safe_file(&dir, "src-tauri/Cargo.toml", &build_cargo_toml())?;
+    write_safe_file(&dir, "src-tauri/build.rs", "fn main() {\n    tauri_build::build()\n}\n")?;
+    write_safe_file(&dir, "src-tauri/src/lib.rs", build_lib_rs())?;
+    write_safe_file(&dir, "src-tauri/src/main.rs", build_main_rs())?;
+
+    let icon_source = dir.join("app-icon.png");
+    std::fs::write(&icon_source, include_bytes!("../resources/app-icon.png")).map_err(|e| format!("Не удалось записать иконку приложения: {e}"))?;
+
+    let finish = |log: String, success: bool, exit_code: Option<i32>, incremental: bool| -> BuildResult {
+        let artifacts_dir = match target {
+            "android" => dir.join("src-tauri/gen/android/app/build/outputs"),
+            "ios" => dir.join("src-tauri/gen/apple"),
+            _ => dir.join("src-tauri/target").join(if request.debug { "debug" } else { "release" }).join("bundle"),
+        };
+        let mut artifacts = Vec::new();
+        if artifacts_dir.is_dir() {
+            collect_artifacts(&artifacts_dir, &artifacts_dir, 0, &mut artifacts);
+        }
+        let mut notes: Vec<String> = Vec::new();
+        if target == "ios" {
+            let has_ipa = artifacts.iter().any(|a| a.name.to_ascii_lowercase().ends_with(".ipa"));
+            if success && !has_ipa {
+                notes.push("iOS-приложение скомпилировано, но файл IPA не появился в каталоге результатов. Tauri Studio не имитирует IPA: откройте созданный Xcode-проект (src-tauri/gen/apple) и выполните Archive → Distribute App в Xcode, либо настройте экспорт в Tauri CLI вручную.".into());
+            }
+        }
+        if success && artifacts.is_empty() {
+            notes.push(format!("Команда завершилась успешно, но файлы результатов не найдены в {}. Проверьте журнал сборки.", artifacts_dir.display()));
+        }
+        BuildResult {
+            success,
+            exit_code,
+            log,
+            project_dir: dir.display().to_string(),
+            artifacts_dir: artifacts_dir.display().to_string(),
+            artifacts,
+            notes,
+            duration_ms: started.elapsed().as_millis() as u64,
+            target: target.to_string(),
+            format: format.to_string(),
+            incremental,
+        }
+    };
+
+    /* ------------------------------ 3. Icons -------------------------------- */
+    let icon_code = match run_logged("cargo", &["tauri", "icon", "app-icon.png"], &dir, &mut log, None) {
+        Ok(code) => code,
+        Err(error) => {
+            log.push_str(&format!("\nОШИБКА: {error}\n"));
+            return Ok(finish(log, false, None, incremental));
+        }
+    };
+    if icon_code != 0 {
+        log.push_str("\nНе удалось сгенерировать иконки приложения (cargo tauri icon). Проверьте установку Tauri CLI.\n");
+        return Ok(finish(log, false, Some(icon_code), incremental));
+    }
+
+    /* --------------------------- 4. npm install ------------------------------ */
+    let npm_code = if cfg!(target_os = "windows") {
+        run_logged("cmd", &["/C", "npm", "install", "--no-audit", "--no-fund"], &dir, &mut log, None)
+    } else {
+        run_logged("npm", &["install", "--no-audit", "--no-fund"], &dir, &mut log, None)
+    };
+    let npm_code = match npm_code {
+        Ok(code) => code,
+        Err(error) => {
+            log.push_str(&format!("\nОШИБКА: {error}\n"));
+            return Ok(finish(log, false, None, incremental));
+        }
+    };
+    if npm_code != 0 {
+        log.push_str("\nУстановка npm-зависимостей завершилась с ошибкой.\n");
+        return Ok(finish(log, false, Some(npm_code), incremental));
+    }
+
+    /* ---------------------- 5. Mobile project init -------------------------- */
+    if target == "android" || target == "ios" {
+        let platform = target;
+        let gen_dir = dir.join("src-tauri").join("gen").join(platform);
+        if gen_dir.is_dir() {
+            log.push_str(&format!("\nМобильный проект {platform} уже инициализирован — пропускаю init.\n"));
+        } else {
+            let init_code = match run_logged("cargo", &["tauri", platform, "init"], &dir, &mut log, None) {
+                Ok(code) => code,
+                Err(error) => {
+                    log.push_str(&format!("\nОШИБКА: {error}\n"));
+                    return Ok(finish(log, false, None, incremental));
+                }
+            };
+            if init_code != 0 {
+                log.push_str(&format!("\nИнициализация мобильного проекта ({platform}) завершилась с ошибкой.\n"));
+                return Ok(finish(log, false, Some(init_code), incremental));
+            }
+        }
+    }
+
+    /* ---------------------------- 6. Tauri build ----------------------------- */
+    let mut args: Vec<&str> = Vec::new();
+    match target {
+        "windows" => args.extend(["tauri", "build", "--bundles", format]),
+        "macos" => args.extend(["tauri", "build", "--bundles", format]),
+        "linux" => args.extend(["tauri", "build", "--bundles", format]),
+        "android" => {
+            args.extend(["tauri", "android", "build", if format == "aab" { "--aab" } else { "--apk" }]);
+        }
+        "ios" => args.extend(["tauri", "ios", "build"]),
+        _ => unreachable!(),
+    }
+    if request.debug {
+        args.push("--debug");
+    }
+    log.push_str("\nЗапуск сборочной команды Tauri CLI…\n");
+    let code = match run_logged("cargo", &args, &dir, &mut log, request.signing.as_ref()) {
+        Ok(code) => code,
+        Err(error) => {
+            log.push_str(&format!("\nОШИБКА: {error}\n"));
+            return Ok(finish(log, false, None, incremental));
+        }
+    };
+    let success = code == 0;
+    log.push_str(&format!(
+        "\n{} (код завершения: {code})\nДлительность: {:.1} с\n",
+        if success { "СБОРКА УСПЕШНА" } else { "СБОРКА ЗАВЕРШИЛАСЬ С ОШИБКОЙ" },
+        started.elapsed().as_secs_f64()
+    ));
+    Ok(finish(log, success, Some(code), incremental))
+}
+
+#[tauri::command]
+async fn run_platform_build(request: BuildRequest) -> Result<BuildResult, String> {
+    tauri::async_runtime::spawn_blocking(move || run_build(request))
+        .await
+        .map_err(|e| format!("Сборочный поток завершился аварийно: {e}"))?
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Entry point                                                               */
+/* -------------------------------------------------------------------------- */
+
+fn main() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .invoke_handler(tauri::generate_handler![
+            read_text_file,
+            write_text_file,
+            project_sha256,
+            inspect_build_environment,
+            verify_signing_setup,
+            run_platform_build
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Tauri application");
+}

@@ -1,0 +1,513 @@
+/* ==========================================================================
+   Код: Monaco (TSX / JSON / CSS), баннеры и строка состояния,
+   нижняя панель (консоль и проблемы)
+   ========================================================================== */
+
+.code-view {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  background: var(--bg);
+}
+
+/* ---------- Шапка с вкладками и действиями ---------- */
+.code-view-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  flex: none;
+  min-height: 40px;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel);
+}
+
+.code-tabs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+
+.code-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 11px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-3);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background var(--anim), border-color var(--anim), color var(--anim);
+}
+
+.code-tab > svg {
+  color: var(--text-4);
+}
+
+.code-tab:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.code-tab.is-active {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.code-tab.is-active > svg {
+  color: var(--accent-2);
+}
+
+.code-tab-dot {
+  display: inline-block;
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-left: 1px;
+  border-radius: 50%;
+  background: var(--warn);
+  box-shadow: 0 0 0 2px var(--warn-soft);
+}
+
+.code-view-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.code-view-actions .btn-sm {
+  height: 27px;
+  padding: 0 8px;
+  font-size: 11px;
+  gap: 5px;
+}
+
+/* ---------- Информационные плашки ---------- */
+.code-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  flex: none;
+  margin: 8px 10px 0;
+  padding: 7px 10px;
+  border: 1px solid var(--info-border);
+  border-radius: 8px;
+  background: var(--info-soft);
+  color: var(--text-2);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.code-banner > svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--info);
+}
+
+.code-banner code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--hover-2);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 0.93em;
+  overflow-wrap: anywhere;
+}
+
+.code-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  flex: none;
+  margin: 8px 10px 0;
+  padding: 8px 10px;
+  border: 1px solid var(--danger-border);
+  border-radius: 8px;
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.code-error > svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+.code-error > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.code-error strong {
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.code-error span {
+  color: var(--text-2);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.code-error .btn {
+  flex: none;
+  margin-left: auto;
+}
+
+.code-notice {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  margin: 8px 10px 0;
+  padding: 6px 10px;
+  border: 1px solid var(--ok-border);
+  border-radius: 8px;
+  background: var(--ok-soft);
+  color: var(--ok);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.code-notice > svg {
+  flex: none;
+}
+
+/* ---------- Контейнер редактора Monaco ---------- */
+.code-editor-wrap {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 120px;
+  margin-top: 8px;
+  border-top: 1px solid var(--border);
+  background: #1e1e1e;
+  overflow: hidden;
+}
+
+.code-editor-wrap > div,
+.code-editor-wrap > section {
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.app[data-theme='light'] .code-editor-wrap {
+  background: #fffffe;
+  border-top-color: var(--border);
+}
+
+.code-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex: none;
+  height: 26px;
+  padding: 0 10px;
+  border-top: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text-3);
+  font-size: 10.5px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.code-status > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.code-status > span:last-child {
+  flex: none;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--text-4);
+}
+
+.code-status .is-dirty {
+  color: var(--warn);
+  font-weight: 500;
+}
+
+/* ==========================================================================
+   Нижняя панель
+   ========================================================================== */
+.bottom-panel {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  min-height: 84px;
+  border-top: 1px solid var(--border);
+  background: var(--panel);
+  overflow: hidden;
+}
+
+.bottom-panel-inner {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.bottom-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex: none;
+  height: 36px;
+  padding: 0 6px 0 4px;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel-2);
+}
+
+.panel-tabs.bottom-tabs {
+  flex: 0 1 auto;
+  height: 100%;
+  padding: 4px 2px;
+  border-bottom: 0;
+  background: transparent;
+}
+
+.bottom-tabs .panel-tab {
+  flex: 0 0 auto;
+  padding: 0 10px;
+}
+
+.bottom-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  min-width: 0;
+}
+
+.bottom-head-actions .btn-xs {
+  height: 24px;
+  padding: 0 7px;
+  font-size: 10.5px;
+}
+
+.bottom-summary {
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: 10.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bottom-body {
+  flex: 1;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  background: var(--panel);
+  overscroll-behavior: contain;
+}
+
+.bottom-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 100%;
+  min-height: 70px;
+  padding: 14px 18px;
+  color: var(--text-3);
+  font-size: 11.5px;
+  line-height: 1.5;
+  text-align: center;
+}
+
+.bottom-empty > svg {
+  color: var(--text-4);
+}
+
+.bottom-empty.is-ok > svg {
+  color: var(--ok);
+}
+
+.bottom-empty > span {
+  max-width: 560px;
+}
+
+/* ---------- Консоль ---------- */
+.console-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.console-row {
+  display: grid;
+  grid-template-columns: 58px 104px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 8px;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--border);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.console-row:last-child {
+  border-bottom: 0;
+}
+
+.console-row:hover {
+  background: var(--hover);
+}
+
+.console-row > time {
+  color: var(--text-4);
+  font-family: var(--mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.console-level {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-2);
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+
+.console-row.level-info .console-level {
+  color: var(--info);
+}
+
+.console-row.level-success .console-level {
+  color: var(--ok);
+}
+
+.console-row.level-warn .console-level {
+  color: var(--warn);
+}
+
+.console-row.level-error .console-level {
+  color: var(--danger);
+}
+
+.console-message {
+  min-width: 0;
+  color: var(--text-2);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.console-row.level-error .console-message {
+  color: var(--text);
+}
+
+/* ---------- Проблемы ---------- */
+.problems-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.problem-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.problem-row:last-child {
+  border-bottom: 0;
+}
+
+.problem-row:hover {
+  background: var(--hover);
+}
+
+.problem-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  height: 18px;
+  color: var(--text-3);
+}
+
+.problem-row.severity-error .problem-icon,
+.problem-row.severity-error .problem-severity {
+  color: var(--danger);
+}
+
+.problem-row.severity-warning .problem-icon,
+.problem-row.severity-warning .problem-severity {
+  color: var(--warn);
+}
+
+.problem-row.severity-info .problem-icon,
+.problem-row.severity-info .problem-severity {
+  color: var(--info);
+}
+
+.problem-severity {
+  flex: none;
+  width: 104px;
+  color: var(--text-2);
+  font-size: 10.5px;
+  font-weight: 650;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+.problem-message {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-2);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.problem-row .btn {
+  flex: none;
+  height: 23px;
+  padding: 0 7px;
+  font-size: 10.5px;
+}
+
+@media (max-width: 720px) {
+  .console-row {
+    grid-template-columns: 52px 92px minmax(0, 1fr);
+    gap: 6px;
+    padding: 4px 8px;
+  }
+
+  .problem-severity {
+    display: none;
+  }
+}

@@ -1,0 +1,278 @@
+/**
+ * Extension marketplace foundation. Tauri Studio 0.1.0 ships a small verified
+ * catalogue and can install manifests from a local JSON file. Installation
+ * checks the studio version, dependencies, kind collisions, prototype-pollution
+ * keys and computes a SHA-256 checksum of the accepted manifest.
+ */
+import { APP_VERSION, defaultFill, defaultProps, uid, type ExtensionComponent, type InstalledExtension, type NodeProps } from './model';
+import { sha256Hex } from './persistence';
+
+export interface ExtensionPackage {
+  id: string;
+  name: string;
+  version: string;
+  description: string;
+  author: string;
+  minStudioVersion: string;
+  dependencies: string[];
+  tags: string[];
+  homepage?: string;
+  components: ExtensionComponent[];
+  bundled?: boolean;
+}
+
+const fillGradient = (a: string, b: string): NodeProps['fill'] => ({
+  type: 'linear', color: a, angle: 135,
+  stops: [{ id: uid('stop'), color: a, position: 0 }, { id: uid('stop'), color: b, position: 100 }],
+});
+
+const base = defaultProps();
+
+const gradientButtonDefaults: Partial<NodeProps> = {
+  text: 'Gradient Button', fill: fillGradient('#ff7a59', '#ff3d8b'), radius: { topLeft: 999, topRight: 999, bottomRight: 999, bottomLeft: 999, linked: true },
+  padding: { top: 12, right: 24, bottom: 12, left: 24, linked: false },
+  shadow: { enabled: true, x: 0, y: 12, blur: 30, spread: -6, color: '#ff3d8b66', inset: false },
+  typography: { ...base.typography, fontSize: 15, fontWeight: 800, textAlign: 'center', color: '#ffffff' },
+};
+
+const glassCardDefaults: Partial<NodeProps> = {
+  fill: { type: 'linear', color: '#ffffff14', angle: 145, stops: [{ id: uid('stop'), color: '#ffffff1c', position: 0 }, { id: uid('stop'), color: '#ffffff08', position: 100 }] },
+  border: { width: 1, color: '#ffffff33', style: 'solid', useSides: false, top: 1, right: 1, bottom: 1, left: 1 },
+  radius: { topLeft: 24, topRight: 24, bottomRight: 24, bottomLeft: 24, linked: true },
+  padding: { top: 24, right: 24, bottom: 24, left: 24, linked: true },
+  shadow: { enabled: true, x: 0, y: 18, blur: 50, spread: -12, color: '#00000080', inset: false },
+  blur: 0,
+  text: 'Glass Surface',
+  typography: { ...base.typography, fontSize: 18, fontWeight: 700, color: '#ffffff' },
+};
+
+const statTileDefaults: Partial<NodeProps> = {
+  fill: fillGradient('#171d35', '#101425'),
+  border: { ...base.border, width: 1, color: '#2c3659' },
+  radius: { topLeft: 20, topRight: 20, bottomRight: 20, bottomLeft: 20, linked: true },
+  padding: { top: 18, right: 18, bottom: 18, left: 18, linked: true },
+  text: 'Активные пользователи',
+  items: ['1 284', '+12,4% за месяц'],
+  typography: { ...base.typography, fontSize: 14, fontWeight: 700, color: '#eef1ff' },
+};
+
+const trendBadgeDefaults: Partial<NodeProps> = {
+  fill: { type: 'solid', color: '#0f2b24', stops: [], angle: 135 },
+  border: { ...base.border, width: 1, color: '#34d39955' },
+  radius: { topLeft: 999, topRight: 999, bottomRight: 999, bottomLeft: 999, linked: true },
+  padding: { top: 5, right: 11, bottom: 5, left: 11, linked: true },
+  text: '▲ 12,4%',
+  typography: { ...base.typography, fontSize: 12, fontWeight: 700, color: '#5eead4' },
+};
+
+const catalogRaw: ExtensionPackage[] = [
+  {
+    id: 'studio.ui.gradient-kit',
+    name: 'Gradient UI Kit',
+    version: '1.0.0',
+    description: 'Акцентные компоненты для современных лендингов и панелей: градиентная кнопка, стеклянная карточка и KPI-плитка.',
+    author: 'Tauri Studio',
+    minStudioVersion: '0.1.0',
+    dependencies: [],
+    tags: ['ui', 'gradient', 'glass', 'kit', 'кнопка', 'карточка'],
+    homepage: 'local://catalog/studio.ui.gradient-kit',
+    bundled: true,
+    components: [
+      {
+        kind: 'GradientButton', label: 'Градиентная кнопка', category: 'Расширения · UI Kit', glyph: '◉',
+        description: 'Кнопка с сочной градиентной заливкой и мягким свечением. Наследует все возможности Button.', tags: ['ui', 'button', 'gradient', 'cta'],
+        defaultSize: [200, 48], baseKind: 'Button', defaults: gradientButtonDefaults,
+        fields: [{ key: 'text', label: 'Текст кнопки', type: 'text' }, { key: 'disabled', label: 'Недоступна', type: 'toggle' }],
+      },
+      {
+        kind: 'GlassCard', label: 'Стеклянная карточка', category: 'Расширения · UI Kit', glyph: '▢',
+        description: 'Полупрозрачная карточка с тонкой светлой рамкой и глубокой тенью.', tags: ['ui', 'card', 'glass', 'surface'],
+        defaultSize: [320, 190], baseKind: 'Card', container: true, defaults: glassCardDefaults,
+        fields: [{ key: 'text', label: 'Заголовок', type: 'text' }],
+      },
+      {
+        kind: 'StatTile', label: 'KPI-плитка', category: 'Расширения · UI Kit', glyph: '◫',
+        description: 'Плитка метрики: подпись и строки значения и динамики. Наследует все возможности Card.', tags: ['ui', 'kpi', 'stat', 'dashboard', 'метрика'],
+        defaultSize: [250, 136], baseKind: 'Card', container: false, defaults: statTileDefaults,
+        fields: [
+          { key: 'text', label: 'Подпись', type: 'text' },
+          { key: 'items', label: 'Значение и динамика', type: 'lines' },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'studio.ui.social-proof',
+    name: 'Social Proof Pack',
+    version: '1.0.0',
+    description: 'Небольшой набор для отзывов и рейтингов: бейдж тренда и карточка цитаты. Зависит от Gradient UI Kit.',
+    author: 'Tauri Studio',
+    minStudioVersion: '0.1.0',
+    dependencies: ['studio.ui.gradient-kit'],
+    tags: ['ui', 'badge', 'review', 'отзывы', 'рейтинг'],
+    homepage: 'local://catalog/studio.ui.social-proof',
+    bundled: true,
+    components: [
+      {
+        kind: 'TrendBadge', label: 'Бейдж тренда', category: 'Расширения · Social', glyph: '↗',
+        description: 'Компактный зелёный бейдж для роста метрики или рейтинга.', tags: ['badge', 'trend', 'рост', 'рейтинг'],
+        defaultSize: [102, 28], baseKind: 'Badge', defaults: trendBadgeDefaults,
+        fields: [{ key: 'text', label: 'Текст', type: 'text' }],
+      },
+      {
+        kind: 'QuoteCard', label: 'Карточка отзыва', category: 'Расширения · Social', glyph: '❝',
+        description: 'Карточка с цитатой, именем автора и подписью. Наследует все возможности Card.', tags: ['review', 'quote', 'отзыв', 'цитата'],
+        defaultSize: [330, 170], baseKind: 'Card', container: false,
+        defaults: {
+          fill: fillGradient('#1b2138', '#121627'),
+          border: { ...base.border, width: 1, color: '#ffffff18' },
+          radius: { topLeft: 20, topRight: 20, bottomRight: 20, bottomLeft: 20, linked: true },
+          padding: { top: 22, right: 22, bottom: 22, left: 22, linked: true },
+          text: '«Этот конструктор экономит нам недели на каждом прототипе.»',
+          items: ['Анна Смирнова', 'Product Lead, Lab 42'],
+          typography: { ...base.typography, fontSize: 15, fontWeight: 500, lineHeight: 1.5, color: '#eef1ff' },
+        },
+        fields: [
+          { key: 'text', label: 'Текст отзыва', type: 'textarea' },
+          { key: 'items', label: 'Автор и подпись', type: 'lines' },
+        ],
+      },
+    ],
+  },
+];
+
+export const BUNDLED_EXTENSION_CATALOG: ExtensionPackage[] = catalogRaw;
+
+function parseSemver(version: string): [number, number, number] | null {
+  const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(version.trim());
+  return match ? [Number(match[1]), Number(match[2]), Number(match[3])] : null;
+}
+
+export function compareSemver(a: string, b: string): number {
+  const left = parseSemver(a);
+  const right = parseSemver(b);
+  if (!left || !right) return 0;
+  for (let index = 0; index < 3; index += 1) {
+    if (left[index] !== right[index]) return left[index] > right[index] ? 1 : -1;
+  }
+  return 0;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function hasUnsafeKeys(value: unknown, depth = 0): boolean {
+  if (depth > 8) return true;
+  if (Array.isArray(value)) return value.some((item) => hasUnsafeKeys(item, depth + 1));
+  if (!isPlainObject(value)) return false;
+  return Object.entries(value).some(([key, item]) => ['__proto__', 'prototype', 'constructor'].includes(key) || hasUnsafeKeys(item, depth + 1));
+}
+
+/** Validate an untrusted manifest from a file before any part of it is executed or saved. */
+export function validateExtensionManifest(raw: unknown): { ok: true; package: ExtensionPackage } | { ok: false; error: string } {
+  if (!isPlainObject(raw)) return { ok: false, error: 'Манифест расширения должен быть JSON-объектом.' };
+  if (JSON.stringify(raw).length > 200_000) return { ok: false, error: 'Манифест расширения превышает допустимый размер 200 КБ.' };
+  if (hasUnsafeKeys(raw)) return { ok: false, error: 'Манифест содержит недопустимые ключи (__proto__, prototype, constructor).' };
+  const { id, name, version, description, author, minStudioVersion, dependencies, tags, components } = raw;
+  if (typeof id !== 'string' || !/^[a-z0-9][a-z0-9._-]{2,63}$/.test(id)) return { ok: false, error: 'id расширения: строчные латинские буквы, цифры, точка, дефис; длина 3–64.' };
+  if (typeof name !== 'string' || !name.trim()) return { ok: false, error: 'Не указано имя расширения.' };
+  if (typeof version !== 'string' || !parseSemver(version)) return { ok: false, error: 'Версия расширения должна быть в формате SemVer (например 1.0.0).' };
+  if (typeof minStudioVersion !== 'string' || !parseSemver(minStudioVersion)) return { ok: false, error: 'minStudioVersion должен быть в формате SemVer.' };
+  if (compareSemver(APP_VERSION, minStudioVersion) < 0) {
+    return { ok: false, error: `Расширение требует Tauri Studio ${minStudioVersion} или новее; установлена версия ${APP_VERSION}.` };
+  }
+  if (dependencies !== undefined && (!Array.isArray(dependencies) || dependencies.some((item) => typeof item !== 'string'))) {
+    return { ok: false, error: 'dependencies должен быть массивом идентификаторов расширений.' };
+  }
+  if (!Array.isArray(components) || components.length === 0) return { ok: false, error: 'Расширение должно содержать хотя бы один компонент.' };
+  if (components.length > 64) return { ok: false, error: 'Одно расширение может содержать не более 64 компонентов.' };
+  const kinds = new Set<string>();
+  const cleanedComponents: ExtensionComponent[] = [];
+  for (const [index, component] of components.entries()) {
+    if (!isPlainObject(component)) return { ok: false, error: `components[${index}]: ожидается объект.` };
+    const kind = component.kind;
+    if (typeof kind !== 'string' || !/^[A-Z][A-Za-z0-9]{1,47}$/.test(kind)) return { ok: false, error: `components[${index}].kind: имя должно начинаться с заглавной латинской буквы и содержать только буквы и цифры.` };
+    if (kinds.has(kind)) return { ok: false, error: `Компонент ${kind} объявлен дважды.` };
+    kinds.add(kind);
+    if (typeof component.label !== 'string' || !component.label.trim()) return { ok: false, error: `components[${index}].label не указан.` };
+    const baseKind = typeof component.baseKind === 'string' ? component.baseKind : 'Container';
+    const defaultSize = Array.isArray(component.defaultSize) ? component.defaultSize : [180, 48];
+    const fieldsRaw = Array.isArray(component.fields) ? component.fields : [];
+    const fields: ExtensionComponent['fields'] = [];
+    for (const [fieldIndex, field] of fieldsRaw.entries()) {
+      if (!isPlainObject(field) || typeof field.key !== 'string' || !field.key) return { ok: false, error: `components[${index}].fields[${fieldIndex}]: некорректное поле.` };
+      const allowed = ['text', 'textarea', 'number', 'color', 'select', 'toggle', 'range', 'resource', 'lines', 'numbers', 'table'];
+      if (!allowed.includes(String(field.type))) return { ok: false, error: `components[${index}].fields[${fieldIndex}].type: допустимы ${allowed.join(', ')}.` };
+      fields.push({
+        key: field.key,
+        label: typeof field.label === 'string' ? field.label : field.key,
+        type: field.type as ExtensionComponent['fields'][number]['type'],
+        ...(Array.isArray(field.options) ? { options: field.options.map(String) } : {}),
+        ...(typeof field.min === 'number' ? { min: field.min } : {}),
+        ...(typeof field.max === 'number' ? { max: field.max } : {}),
+        ...(typeof field.step === 'number' ? { step: field.step } : {}),
+      });
+    }
+    cleanedComponents.push({
+      kind,
+      label: component.label.trim(),
+      category: typeof component.category === 'string' && component.category.trim() ? component.category.trim() : 'Расширения',
+      description: typeof component.description === 'string' ? component.description : '',
+      tags: Array.isArray(component.tags) ? component.tags.map(String) : [],
+      glyph: typeof component.glyph === 'string' && component.glyph ? component.glyph.slice(0, 3) : '◈',
+      defaultSize: [Math.max(8, Math.min(4000, Number(defaultSize[0]) || 180)), Math.max(8, Math.min(4000, Number(defaultSize[1]) || 48))],
+      baseKind,
+      defaults: isPlainObject(component.defaults) ? (component.defaults as Partial<NodeProps>) : {},
+      fields,
+    });
+  }
+  const knownBaseKinds = ['Button', 'Label', 'Text', 'Icon', 'Image', 'Divider', 'Badge', 'Avatar', 'Input', 'TextArea', 'Checkbox', 'RadioButton', 'Switch', 'Slider', 'ProgressBar', 'Dropdown', 'Rating', 'Form', 'Container', 'Card', 'Panel', 'ScrollView', 'Group', 'Tabs', 'Menu', 'NavigationBar', 'Breadcrumbs', 'Stepper', 'Accordion', 'Dialog', 'List', 'Table', 'DataGrid', 'Chart', 'PieChart', 'Calendar', 'Video', 'Audio'];
+  for (const component of cleanedComponents) {
+    if (!knownBaseKinds.includes(component.baseKind)) return { ok: false, error: `Компонент ${component.kind}: baseKind «${component.baseKind}» не поддерживается Tauri Studio ${APP_VERSION}.` };
+  }
+  return {
+    ok: true,
+    package: {
+      id, name: name.trim(), version, description: typeof description === 'string' ? description : '', author: typeof author === 'string' ? author : 'Неизвестный автор',
+      minStudioVersion, dependencies: Array.isArray(dependencies) ? dependencies.map(String) : [], tags: Array.isArray(tags) ? tags.map(String) : [],
+      ...(typeof raw.homepage === 'string' ? { homepage: raw.homepage } : {}),
+      components: cleanedComponents,
+    },
+  };
+}
+
+/** Install a catalog or uploaded package after compatibility checks. */
+export async function installExtensionPackage(pkg: ExtensionPackage, installed: InstalledExtension[]): Promise<{ ok: true; extension: InstalledExtension } | { ok: false; error: string }> {
+  const validated = validateExtensionManifest(pkg);
+  if (!validated.ok) return validated;
+  const candidate = validated.package;
+  for (const dependency of candidate.dependencies) {
+    if (!installed.some((extension) => extension.id === dependency)) {
+      return { ok: false, error: `Сначала установите зависимость «${dependency}».` };
+    }
+  }
+  const builtInKinds = new Set(['Button', 'Label', 'Text', 'Icon', 'Image', 'Divider', 'Badge', 'Avatar', 'Input', 'TextArea', 'Checkbox', 'RadioButton', 'Switch', 'Slider', 'ProgressBar', 'Dropdown', 'Rating', 'Form', 'Container', 'Card', 'Panel', 'ScrollView', 'Group', 'Tabs', 'Menu', 'NavigationBar', 'Breadcrumbs', 'Stepper', 'Accordion', 'Dialog', 'List', 'Table', 'DataGrid', 'Chart', 'PieChart', 'Calendar', 'Video', 'Audio']);
+  const usedKinds = new Map<string, string>();
+  for (const extension of installed) if (extension.id !== candidate.id) for (const component of extension.components) usedKinds.set(component.kind, extension.name);
+  for (const component of candidate.components) {
+    if (builtInKinds.has(component.kind)) return { ok: false, error: `Компонент ${component.kind} конфликтует со встроенным компонентом Tauri Studio.` };
+    if (usedKinds.has(component.kind)) return { ok: false, error: `Компонент ${component.kind} уже предоставляется расширением «${usedKinds.get(component.kind)}».` };
+  }
+  const manifest = { id: candidate.id, name: candidate.name, version: candidate.version, minStudioVersion: candidate.minStudioVersion, dependencies: candidate.dependencies, components: candidate.components };
+  const checksum = await sha256Hex(JSON.stringify(manifest));
+  return {
+    ok: true,
+    extension: {
+      id: candidate.id, name: candidate.name, version: candidate.version, description: candidate.description, author: candidate.author,
+      installedAt: new Date().toISOString(), checksum, components: candidate.components,
+    },
+  };
+}
+
+export function extensionDependencyState(pkg: ExtensionPackage, installed: InstalledExtension[]): { ready: boolean; missing: string[]; reason?: string } {
+  const missing = (pkg.dependencies ?? []).filter((dependency) => !installed.some((extension) => extension.id === dependency));
+  if (compareSemver(APP_VERSION, pkg.minStudioVersion) < 0) return { ready: false, missing, reason: `Требуется Tauri Studio ${pkg.minStudioVersion}+` };
+  if (missing.length) return { ready: false, missing, reason: `Нужны зависимости: ${missing.join(', ')}` };
+  return { ready: true, missing };
+}

@@ -1,0 +1,257 @@
+/* ==========================================================================
+   Предпросмотр: модальное окно и вкладка внутри оболочки, сцена и журнал
+   ========================================================================== */
+
+.preview-modal .modal-body {
+  display: flex;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.preview-layout {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  height: min(78vh, 820px);
+}
+
+.preview-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex: none;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel-2);
+}
+
+.preview-toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.preview-device-note {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 5px;
+  flex: 1 1 240px;
+  min-width: 0;
+  color: var(--warn);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.preview-device-note > svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+.preview-toolbar-actions .btn-sm {
+  height: 28px;
+}
+
+.preview-toolbar-actions .btn-count {
+  background: var(--accent-soft-2);
+  color: var(--accent-2);
+}
+
+.preview-body {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* ---------- Сцена предпросмотра ---------- */
+.preview-stage-host {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  padding: 20px 24px 30px;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 1px 1px, var(--canvas-dot) 1px, transparent 1.4px) 0 0 / 22px 22px,
+    var(--canvas-bg);
+}
+
+.preview-stage-host.is-mobile {
+  padding: 22px 22px 32px;
+}
+
+.preview-stage-sizer {
+  position: relative;
+  flex: none;
+}
+
+.preview-frame {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: top left;
+  overflow: hidden;
+  background: #0f111b;
+  isolation: isolate;
+}
+
+.preview-frame.is-desktop {
+  border-radius: 10px;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 26px 60px -18px rgba(0, 0, 0, 0.62);
+}
+
+.preview-frame.is-mobile {
+  border-radius: 30px;
+  box-shadow: 0 0 0 7px #1b2030, 0 0 0 8px #3a4259, 0 26px 60px -18px rgba(0, 0, 0, 0.65);
+}
+
+.preview-scale-badge {
+  position: absolute;
+  right: 10px;
+  bottom: 9px;
+  z-index: 2;
+  padding: 2px 8px;
+  border: 1px solid var(--border-2);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--text-3);
+  font-family: var(--mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0.92;
+}
+
+/* ---------- Журнал предпросмотра ---------- */
+.preview-log {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  width: 252px;
+  min-height: 0;
+  border-left: 1px solid var(--border);
+  background: var(--panel);
+  overflow: hidden;
+}
+
+.preview-log-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex: none;
+  padding: 7px 8px 7px 11px;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel-2);
+}
+
+.preview-log-head strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  color: var(--text);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.preview-log-head strong > svg {
+  color: var(--text-3);
+}
+
+.preview-log-head .btn {
+  flex: none;
+  height: 24px;
+  padding: 0 6px;
+}
+
+.preview-log-empty {
+  padding: 11px 12px;
+  color: var(--text-3);
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+.preview-log-list {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  padding: 4px 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.preview-log-list > li {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 5px 11px;
+  border-bottom: 1px solid var(--border);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.preview-log-list > li:last-child {
+  border-bottom: 0;
+}
+
+.preview-log-list time {
+  color: var(--text-4);
+  font-family: var(--mono);
+  font-size: 9.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.preview-log-list span {
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+/* ---------- Предпросмотр во вкладке оболочки ---------- */
+.preview-view-stage {
+  min-height: 240px;
+  overflow: hidden;
+}
+
+.preview-view-stage .preview-stage-host {
+  height: 100%;
+  min-height: 240px;
+}
+
+@media (max-width: 760px) {
+  .preview-layout {
+    height: min(74vh, 740px);
+  }
+
+  .preview-body {
+    flex-direction: column;
+  }
+
+  .preview-stage-host {
+    padding: 14px 12px 26px;
+    min-height: 200px;
+  }
+
+  .preview-log {
+    width: 100%;
+    max-height: 34%;
+    border-left: 0;
+    border-top: 1px solid var(--border);
+  }
+}
