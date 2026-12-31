@@ -5,6 +5,7 @@ import {
   Clock,
   FilePlus2,
   FolderOpen,
+  FolderPlus,
   History,
   Monitor,
   Palette,
@@ -16,7 +17,8 @@ import {
   Trash2,
 } from 'lucide-react';
 import { normalizeProject, type DeviceTarget, type Project } from '../model';
-import { openProjectFile, type RecentProject } from '../persistence';
+import { createProjectFolderProject, openProjectFile, openProjectFolder, type RecentProject } from '../persistence';
+import { suggestedProjectFolderName, validateFolderName } from '../folderProject';
 import { newProjectInStore, useStudio } from '../store';
 import { Badge, Modal, Segmented } from './ui';
 
@@ -51,6 +53,7 @@ export default function ProjectCenter() {
 
   const [options, setOptions] = useState<CreateOptions>({ name: defaultProjectName(), target: project.target, starter: true });
   const [notice, setNotice] = useState<{ tone: 'ok' | 'bad' | 'info'; text: string } | null>(null);
+  const [folderName, setFolderName] = useState('');
   const [busy, setBusy] = useState(false);
 
   const stats = useMemo(() => ({
@@ -98,6 +101,62 @@ export default function ProjectCenter() {
       const detail = cause instanceof Error ? cause.message : String(cause);
       setNotice({ tone: 'bad', text: `Не удалось открыть проект: ${detail}` });
       log('error', `Не удалось открыть проект: ${detail}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function openFolder() {
+    if (busy) return;
+    if (!confirmDiscard('Открыть проект из папки')) return;
+    setBusy(true);
+    setNotice(null);
+    try {
+      const opened = await openProjectFolder();
+      if (!opened) {
+        setNotice({ tone: 'info', text: 'Открытие отменено: папка не выбрана.' });
+        return;
+      }
+      replaceProject(opened.project, { fileName: opened.fileName, handleKey: opened.handleKey ?? null, markSaved: true });
+      addRecentProject({ name: opened.project.name, fileName: opened.fileName, savedAt: new Date().toISOString(), ...(opened.path ? { path: opened.path } : {}) });
+      setNotice({ tone: 'ok', text: `Проект «${opened.project.name}» открыт из папки: ${opened.path ?? opened.fileName}.` });
+      log('success', `Открыт проект «${opened.project.name}» из папки (${opened.path ?? opened.fileName}).`);
+    } catch (cause) {
+      const detail = cause instanceof Error ? cause.message : String(cause);
+      setNotice({ tone: 'bad', text: `Не удалось открыть папку проекта: ${detail}` });
+      log('error', `Не удалось открыть папку проекта: ${detail}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function createFolderProject(starter: boolean) {
+    if (busy) return;
+    const name = options.name.trim() || 'Новое приложение';
+    const folder = folderName.trim() || suggestedProjectFolderName(name);
+    const folderError = validateFolderName(folder);
+    if (folderError) {
+      setNotice({ tone: 'bad', text: folderError });
+      return;
+    }
+    if (!confirmDiscard('Создать новый проект в папке')) return;
+    setBusy(true);
+    setNotice(null);
+    try {
+      const next = newProjectInStore(name, options.target, starter);
+      const created = await createProjectFolderProject(next, folder);
+      replaceProject(next, { fileName: created.fileName, handleKey: created.filePath, markSaved: true });
+      addRecentProject({ name: next.name, fileName: created.fileName, savedAt: new Date().toISOString(), path: created.filePath });
+      setNotice({ tone: 'ok', text: `Создана папка проекта «${created.folderPath}» с файлом ${created.fileName} (${options.target === 'mobile' ? 'Mobile' : 'Desktop'}, ${starter ? 'со стартовым контентом' : 'пустой'}).` });
+      log('success', `Создана папка проекта «${created.folderPath}» (${created.fileName}).`);
+    } catch (cause) {
+      const detail = cause instanceof Error ? cause.message : String(cause);
+      if (/отменено пользователем/i.test(detail)) {
+        setNotice({ tone: 'info', text: 'Создание папки проекта отменено: папка не выбрана.' });
+      } else {
+        setNotice({ tone: 'bad', text: `Не удалось создать папку проекта: ${detail}` });
+        log('error', `Не удалось создать папку проекта: ${detail}`);
+      }
     } finally {
       setBusy(false);
     }
@@ -191,6 +250,19 @@ export default function ProjectCenter() {
               <button type="button" className="btn btn-ghost" onClick={() => createProject(false)}><Plus size={14} /> Пустой проект</button>
             </div>
             <p className="side-hint">Стартовый проект содержит готовый экран с примерами компонентов, переменной и правилом логики — удобно, чтобы сразу увидеть предпросмотр и генерацию. Пустой проект — один чистый экран.</p>
+          </section>
+
+          <section className="pc-section">
+            <h4><FolderPlus size={15} /> Проект в папке</h4>
+            <label className="field">
+              <span>Название папки для нового проекта</span>
+              <input className="text-input" value={folderName} onChange={(event) => setFolderName(event.target.value)} placeholder={suggestedProjectFolderName(options.name)} maxLength={80} />
+            </label>
+            <div className="project-create-actions">
+              <button type="button" className="btn btn-ghost" onClick={() => void createFolderProject(true)} disabled={busy}><FolderPlus size={14} /> Создать папку проекта</button>
+              <button type="button" className="btn btn-ghost" onClick={() => void openFolder()} disabled={busy}><FolderOpen size={14} /> Открыть папку проекта</button>
+            </div>
+            <p className="side-hint">«Создать папку проекта» создаст выбранную папку внутри указанного каталога и сразу сохранит в неё файл <code>*.tauri-studio.json</code> с новым проектом (параметры названия, цели и наполнения взяты из блока «Новый проект»). «Открыть папку проекта» ищет файл <code>*.tauri-studio.json</code> в корне выбранной папки; последующие сохранения идут в тот же файл. Создание папки доступно только в настольной версии, открытие папки в браузере работает через системный выбор папки (Chrome/Edge).</p>
           </section>
 
           <section className="pc-section">

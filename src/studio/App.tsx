@@ -10,6 +10,7 @@ import {
   Eye,
   FileJson,
   FolderOpen,
+  FolderPlus,
   Hammer,
   Info,
   Keyboard,
@@ -25,6 +26,7 @@ import {
   Plus,
   Puzzle,
   Redo2,
+  RefreshCw,
   RotateCcw,
   Save,
   Search,
@@ -43,6 +45,7 @@ import { diagnoseProject } from './diagnostics';
 import {
   downloadTextFile,
   openProjectFile,
+  openProjectFolder,
   saveProjectFile,
   saveLayoutState,
 } from './persistence';
@@ -61,9 +64,12 @@ import ProjectCenter from './components/ProjectCenter';
 import ShortcutsModal from './components/ShortcutsModal';
 import SigningManager from './components/SigningManager';
 import SettingsModal from './components/SettingsModal';
+import UpdateModal from './components/UpdateModal';
 import { ContextMenu, type ContextMenuRequest } from './components/ContextMenu';
 import { Modal } from './components/ui';
 import { applySettingsToDocument } from './settings';
+import { useUpdater } from './useUpdater';
+import { APP_LICENSE, APP_LICENSE_NAME, APP_LICENSE_URL, APP_RELEASES_URL, APP_REPO_URL } from './meta';
 
 type MenuId = 'file' | 'edit' | 'view' | 'project' | 'build' | 'help';
 
@@ -121,9 +127,15 @@ export default function App() {
   const setUI = useStudio((state) => state.setUI);
   const setTheme = useStudio((state) => state.setTheme);
   const setPreferences = useStudio((state) => state.setPreferences);
+  const openUpdates = () => {
+    setUpdateOpen(true);
+    if (updater.state.status !== 'available' && updater.state.status !== 'installing') void updater.check(true);
+  };
 
   const [openMenu, setOpenMenu] = useState<MenuId | null>(null);
   const [aboutOpen, setAboutOpen] = useState(false);
+  const [updateOpen, setUpdateOpen] = useState(false);
+  const updater = useUpdater();
   const [tabMenu, setTabMenu] = useState<ContextMenuRequest | null>(null);
   const [previewRunKey, setPreviewRunKey] = useState(0);
   const [dragging, setDragging] = useState<'left' | 'right' | 'bottom' | null>(null);
@@ -248,6 +260,20 @@ export default function App() {
       store.log('success', `Открыт проект «${opened.project.name}» (${opened.fileName}).`);
     } catch (error) {
       notifyError(`Не удалось открыть проект: ${logError(error)}`);
+    }
+  }, [notifyError]);
+
+  const openFolderProject = useCallback(async () => {
+    const store = useStudio.getState();
+    if (store.appSettings.confirmUnsavedOpen && store.dirty && !window.confirm(`В проекте «${store.project.name}» есть несохранённые изменения. Открыть проект из другой папки? Несохранённые правки будут потеряны (автосохранение перезапишется).`)) return;
+    try {
+      const opened = await openProjectFolder();
+      if (!opened) return;
+      store.replaceProject(opened.project, { fileName: opened.fileName, handleKey: opened.handleKey ?? null, markSaved: true });
+      store.addRecentProject({ name: opened.project.name, fileName: opened.fileName, savedAt: new Date().toISOString(), ...(opened.path ? { path: opened.path } : {}) });
+      store.log('success', `Открыт проект «${opened.project.name}» из папки (${opened.path ?? opened.fileName}).`);
+    } catch (error) {
+      notifyError(`Не удалось открыть проект из папки: ${logError(error)}`);
     }
   }, [notifyError]);
 
@@ -454,6 +480,8 @@ export default function App() {
       items: [
         { label: 'Новый проект…', icon: <Plus size={14} />, onSelect: () => setUI({ projectCenterOpen: true }) },
         { label: 'Открыть…', shortcut: `${MOD}+O`, icon: <FolderOpen size={14} />, onSelect: () => void openProject() },
+        { label: 'Открыть папку проекта…', icon: <FolderOpen size={14} />, onSelect: () => void openFolderProject() },
+        { label: 'Создать папку проекта…', icon: <FolderPlus size={14} />, onSelect: () => setUI({ projectCenterOpen: true }) },
         { separator: true },
         { label: 'Сохранить', shortcut: `${MOD}+S`, icon: <Save size={14} />, onSelect: () => void saveProject(false) },
         { label: 'Сохранить как…', shortcut: `${MOD}+Shift+S`, icon: <Save size={14} />, onSelect: () => void saveProject(true) },
@@ -546,6 +574,7 @@ export default function App() {
         { label: 'Универсальный поиск', shortcut: `${MOD}+K`, icon: <Search size={14} />, onSelect: () => setUI({ globalSearchOpen: true }) },
         { label: 'Проблемы проекта', icon: <Bug size={14} />, onSelect: () => goToProblems('problems') },
         { separator: true },
+        { label: 'Проверить обновления…', icon: <RefreshCw size={14} />, onSelect: openUpdates },
         { label: 'О Tauri Studio', icon: <Info size={14} />, onSelect: () => setAboutOpen(true) },
       ],
     },
@@ -627,6 +656,16 @@ export default function App() {
           <button type="button" className="btn btn-ghost" onClick={() => setUI({ previewOpen: true })} title="Предпросмотр в отдельном окне (F5)">
             <Play size={14} /> <span className="btn-label">Запуск</span>
           </button>
+          {updater.state.status === 'available' ? (
+            <button
+              type="button"
+              className="btn btn-ghost update-available-btn"
+              onClick={() => setUpdateOpen(true)}
+              title={`Доступно обновление ${updater.state.info?.version} — открыть окно обновлений`}
+            >
+              <Download size={14} /> <span className="btn-label">Обновление {updater.state.info?.version}</span>
+            </button>
+          ) : null}
           <button type="button" className="btn btn-primary" onClick={() => setUI({ buildOpen: true })} title="Менеджер сборки: реальные команды Tauri CLI">
             <Hammer size={14} /> Сборка
           </button>
@@ -837,6 +876,14 @@ export default function App() {
       {ui.shortcutsOpen ? <ShortcutsModal /> : null}
       {ui.settingsOpen ? <SettingsModal /> : null}
       {tabMenu ? <ContextMenu request={tabMenu} onClose={() => setTabMenu(null)} /> : null}
+      {updateOpen ? (
+        <UpdateModal
+          state={updater.state}
+          onCheck={() => void updater.check(true)}
+          onInstall={() => void updater.install()}
+          onClose={() => setUpdateOpen(false)}
+        />
+      ) : null}
       {aboutOpen ? (
         <Modal
           title="О Tauri Studio"
@@ -845,7 +892,14 @@ export default function App() {
           size="lg"
           className="about-modal"
           onClose={() => setAboutOpen(false)}
-          footer={<div className="modal-foot-actions"><button type="button" className="btn btn-primary" onClick={() => setAboutOpen(false)}>Закрыть</button></div>}
+          footer={
+            <div className="modal-foot-actions">
+              <button type="button" className="btn btn-ghost" onClick={() => { setAboutOpen(false); openUpdates(); }}>
+                <RefreshCw size={14} /> Проверить обновления
+              </button>
+              <button type="button" className="btn btn-primary" onClick={() => setAboutOpen(false)}>Закрыть</button>
+            </div>
+          }
         >
           <div className="about-body">
             <p><strong>Tauri Studio 0.1.0</strong> — визуальный конструктор, редактор стилей и логики, генератор React/TSX-кода и менеджер сборки Tauri 2 в одном приложении. Интерфейс работает и в браузере, и в desktop-оболочке Tauri; нативные сборки и диалоги доступны только в desktop-оболочке.</p>
@@ -867,6 +921,12 @@ export default function App() {
               <li>Сборка Windows-пакетов возможна только на Windows, Android — при установленных Android SDK, NDK и JDK, Linux — на Linux.</li>
               <li>Подписи: используются только ваши сертификаты и keystore; пароли не записываются в проект. Для Android можно один раз создать постоянный ключ в папке данных Tauri Studio — он переиспользуется во всех релизах, чтобы обновления имели ту же подпись.</li>
               <li>Маркетплейс расширений — локальный каталог и импорт манифестов; удалённого реестра нет.</li>
+              <li>Автообновление работает в настольной версии (Windows — установщик NSIS, Linux — AppImage): при запуске Tauri Studio проверяет последний релиз на GitHub. В браузере и для пакетов .deb/.rpm обновление не выполняется.</li>
+            </ul>
+            <h4>Лицензия и исходный код</h4>
+            <ul>
+              <li>Лицензия: <strong>{APP_LICENSE_NAME} ({APP_LICENSE})</strong> — <code>{APP_LICENSE_URL}</code>.</li>
+              <li>Исходный код: <code>{APP_REPO_URL}</code>. Релизы и автообновление: <code>{APP_RELEASES_URL}</code>. Заметки к релизам публикуются на русском и английском языках.</li>
             </ul>
           </div>
         </Modal>

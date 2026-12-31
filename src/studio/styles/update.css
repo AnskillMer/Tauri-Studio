@@ -1,0 +1,235 @@
+/* --------------------------- Окно обновлений ----------------------------- */
+
+.update-modal .modal-body {
+  min-width: 0;
+}
+
+.update-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.update-status {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--panel-2);
+  color: var(--text-2);
+}
+
+.update-status > svg {
+  flex: none;
+  margin-top: 1px;
+  color: var(--text-3);
+}
+
+.update-status > div {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.update-status strong {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.update-status small {
+  color: var(--text-2);
+  font-size: 11.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.update-status code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--hover-2);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 0.92em;
+  overflow-wrap: anywhere;
+}
+
+.update-status.is-ok {
+  border-color: var(--ok-border);
+  background: var(--ok-soft);
+}
+
+.update-status.is-ok > svg {
+  color: var(--ok);
+}
+
+.update-status.is-available {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+
+.update-status.is-available > svg {
+  color: var(--accent);
+}
+
+.update-status.is-error {
+  border-color: var(--danger-border, var(--border));
+  background: var(--danger-soft, var(--panel-2));
+}
+
+.update-status.is-error > svg {
+  color: var(--danger, var(--text));
+}
+
+.update-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  max-height: 340px;
+  padding: 4px 12px 12px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--panel);
+}
+
+.update-notes-section {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  padding-top: 10px;
+}
+
+.update-notes-section + .update-notes-section {
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.update-notes-section h4 {
+  margin: 0;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.update-notes-section h5 {
+  margin: 6px 0 0;
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 650;
+}
+
+.update-notes-section p {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.update-note-bullet {
+  position: relative;
+  padding-left: 13px;
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.update-note-bullet::before {
+  content: '•';
+  position: absolute;
+  left: 1px;
+  color: var(--text-3);
+}
+
+.update-empty-notes {
+  margin: 0;
+  color: var(--text-3);
+  font-size: 12px;
+}
+
+.update-install {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.update-progress {
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--hover-2);
+}
+
+.update-progress > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 0.18s ease;
+}
+
+.update-progress.is-indeterminate > span {
+  animation: update-indeterminate 1.2s ease-in-out infinite;
+}
+
+.update-spin {
+  animation: update-spin 0.9s linear infinite;
+}
+
+.update-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  width: 100%;
+}
+
+.update-foot .modal-foot-actions {
+  margin-left: auto;
+}
+
+@keyframes update-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes update-indeterminate {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(285%);
+  }
+}
+
+@media (max-width: 560px) {
+  .update-foot {
+    align-items: stretch;
+    flex-direction: column-reverse;
+  }
+
+  .update-foot > .btn,
+  .update-foot .modal-foot-actions,
+  .update-foot .modal-foot-actions .btn {
+    width: 100%;
+    justify-content: center;
+  }
+
+  .update-foot .modal-foot-actions {
+    margin-left: 0;
+  }
+}

@@ -36,6 +36,18 @@
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDA2MjAzMUM4NUE0MEEyN0MKUldSOG9rQmF5REVnQnB5MExvcndIcnlhSlg4V1JRYmJWM1RKb2p4ajdhZFFFYUFYNWs5RDBLQUkK",
+      "endpoints": [
+        "https://github.com/AnskillMer/Tauri-Studio/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
   }
 }

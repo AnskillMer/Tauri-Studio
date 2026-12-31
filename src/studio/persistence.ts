@@ -5,6 +5,7 @@
  */
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { normalizeProject, type Project } from './model';
+import { joinFolderPath, pickProjectFileFromFolder, PROJECT_FILE_SUFFIX } from './folderProject';
 
 const AUTOSAVE_KEY = 'tauri-studio.autosave.v1';
 const WORKSPACE_KEY = 'tauri-studio.workspace.v1';
@@ -155,6 +156,13 @@ export interface SaveResult {
 interface FilePickerWindow extends Window {
   showSaveFilePicker?: (options: Record<string, unknown>) => Promise<FileSystemFileHandleLike>;
   showOpenFilePicker?: (options: Record<string, unknown>) => Promise<FileSystemFileHandleLike[]>;
+  showDirectoryPicker?: (options?: Record<string, unknown>) => Promise<FileSystemDirectoryHandleLike>;
+}
+
+interface FileSystemDirectoryHandleLike {
+  name: string;
+  entries: () => AsyncIterable<[string, { kind: 'file' | 'directory' }]>;
+  getFileHandle: (name: string) => Promise<FileSystemFileHandleLike>;
 }
 
 interface FileSystemFileHandleLike {
@@ -314,6 +322,83 @@ export async function openProjectFile(): Promise<OpenedProjectFile | null> {
     window.addEventListener('focus', onFocus);
     input.click();
   });
+}
+
+export interface CreatedProjectFolder {
+  folderPath: string;
+  filePath: string;
+  fileName: string;
+}
+
+/**
+ * Открывает проект из папки: в корне папки ищется файл `*.tauri-studio.json`.
+ * В настольной версии используется нативный диалог выбора папки, в браузере — File System Access API.
+ */
+export async function openProjectFolder(): Promise<OpenedProjectFile | null> {
+  if (isTauri()) {
+    const dialog = await import('@tauri-apps/plugin-dialog');
+    const selected = await dialog.open({
+      title: 'Открыть папку проекта Tauri Studio',
+      multiple: false,
+      directory: true,
+    });
+    if (!selected || Array.isArray(selected)) return null;
+    const names = await invoke<string[]>('list_project_folder', { folder: selected });
+    const folderName = selected.split(/[\\/]/).filter(Boolean).pop() || '';
+    const fileName = pickProjectFileFromFolder(names, folderName);
+    if (!fileName) {
+      throw new Error(`В папке ${selected} нет файла проекта *${PROJECT_FILE_SUFFIX}. Сохраните проект в эту папку или создайте папку проекта в Tauri Studio.`);
+    }
+    const filePath = joinFolderPath(selected, fileName);
+    const contents = await invoke<string>('read_text_file', { path: filePath });
+    const project = normalizeProject(JSON.parse(contents));
+    return { project, fileName, path: filePath, handleKey: filePath };
+  }
+
+  const picker = (window as FilePickerWindow).showDirectoryPicker;
+  if (typeof picker !== 'function') {
+    throw new Error('Этот браузер не умеет открывать папки. Откройте файл проекта *.tauri-studio.json или используйте настольную версию Tauri Studio.');
+  }
+  try {
+    const directory = await picker.call(window, { mode: 'readwrite' });
+    const names: string[] = [];
+    for await (const [name, handle] of directory.entries()) {
+      if (handle.kind === 'file' && name.toLowerCase().endsWith(PROJECT_FILE_SUFFIX)) names.push(name);
+    }
+    const fileName = pickProjectFileFromFolder(names, directory.name);
+    if (!fileName) throw new Error(`В папке «${directory.name}» нет файла проекта *${PROJECT_FILE_SUFFIX}.`);
+    const fileHandle = await directory.getFileHandle(fileName);
+    const file = await fileHandle.getFile();
+    const project = normalizeProject(JSON.parse(await file.text()));
+    const key = `fs:${fileName}:${Date.now()}`;
+    fileHandleCache.set(key, fileHandle);
+    return { project, fileName, handleKey: key };
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') return null;
+    throw error;
+  }
+}
+
+/**
+ * Создаёт папку проекта внутри выбранного каталога и сохраняет в неё файл `*.tauri-studio.json`.
+ * Доступно только в настольной версии: браузер не может создавать папки на диске.
+ */
+export async function createProjectFolderProject(project: Project, folderName: string): Promise<CreatedProjectFolder> {
+  if (!isTauri()) {
+    throw new Error('Создание папки проекта доступно только в настольной версии Tauri Studio. В браузере проект можно сохранить только в файл.');
+  }
+  const dialog = await import('@tauri-apps/plugin-dialog');
+  const parent = await dialog.open({
+    title: 'Выберите папку, в которой создать папку проекта',
+    multiple: false,
+    directory: true,
+  });
+  if (!parent || Array.isArray(parent)) throw new Error('Создание папки отменено пользователем');
+  const folderPath = await invoke<string>('create_project_folder', { parent, name: folderName });
+  const fileName = projectFileName(project);
+  const filePath = joinFolderPath(folderPath, fileName);
+  await invoke('write_text_file', { path: filePath, contents: JSON.stringify(project, null, 2) });
+  return { folderPath, filePath, fileName };
 }
 
 /** Ask the browser to keep an exported file (used for TSX, JSON and build reports). */

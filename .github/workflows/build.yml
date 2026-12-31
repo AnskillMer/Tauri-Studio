@@ -1,10 +1,8 @@
 name: Build desktop bundles
 
 on:
+  # Manual bundle build without publishing a release. Tag pushes (v*) are handled by release.yml.
   workflow_dispatch:
-  push:
-    tags:
-      - 'v0.1.0'
 
 permissions:
   contents: read

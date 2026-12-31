@@ -186,6 +186,71 @@ fn read_text_file(path: String) -> Result<String, String> {
 }
 
 #[tauri::command]
+fn list_project_folder(folder: String) -> Result<Vec<String>, String> {
+    if folder.trim().is_empty() {
+        return Err("Не указана папка проекта.".into());
+    }
+    let dir = PathBuf::from(&folder);
+    let meta = std::fs::metadata(&dir).map_err(|e| format!("Не удалось открыть папку {}: {e}", dir.display()))?;
+    if !meta.is_dir() {
+        return Err("Выбранный путь не является папкой.".into());
+    }
+    let mut names: Vec<String> = Vec::new();
+    for entry in std::fs::read_dir(&dir).map_err(|e| format!("Не удалось прочитать папку {}: {e}", dir.display()))? {
+        let entry = entry.map_err(|e| format!("Не удалось прочитать содержимое папки: {e}"))?;
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        if let Some(name) = path.file_name().and_then(|value| value.to_str()) {
+            if name.to_ascii_lowercase().ends_with(".tauri-studio.json") {
+                names.push(name.to_string());
+            }
+        }
+    }
+    names.sort();
+    Ok(names)
+}
+
+#[tauri::command]
+fn create_project_folder(parent: String, name: String) -> Result<String, String> {
+    if parent.trim().is_empty() {
+        return Err("Не указана папка, в которой создать проект.".into());
+    }
+    let clean = name.trim();
+    if clean.is_empty() {
+        return Err("Укажите название папки проекта.".into());
+    }
+    if clean == "." || clean == ".." || clean.contains('/') || clean.contains('\\') || clean.chars().any(|c| c.is_control()) {
+        return Err("Название папки не должно содержать разделители пути и управляющие символы.".into());
+    }
+    if clean.chars().count() > 80 {
+        return Err("Название папки длиннее 80 символов.".into());
+    }
+    let parent_dir = PathBuf::from(&parent);
+    let parent_meta = std::fs::metadata(&parent_dir).map_err(|e| format!("Не удалось открыть папку {}: {e}", parent_dir.display()))?;
+    if !parent_meta.is_dir() {
+        return Err("Родительский путь не является папкой.".into());
+    }
+    let target = parent_dir.join(clean);
+    if target.exists() {
+        let meta = std::fs::metadata(&target).map_err(|e| format!("Не удалось проверить {}: {e}", target.display()))?;
+        if !meta.is_dir() {
+            return Err(format!("По пути {} уже есть файл с таким именем.", target.display()));
+        }
+        let mut entries = std::fs::read_dir(&target).map_err(|e| format!("Не удалось прочитать папку {}: {e}", target.display()))?;
+        if entries.next().is_some() {
+            return Err(format!(
+                "Папка {} уже существует и не пуста. Выберите другое название или откройте её как папку проекта.",
+                target.display()
+            ));
+        }
+    }
+    std::fs::create_dir_all(&target).map_err(|e| format!("Не удалось создать папку {}: {e}", target.display()))?;
+    Ok(target.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
 fn project_sha256(contents: String) -> String {
     use sha2::{Digest, Sha256};
     let digest = Sha256::digest(contents.as_bytes());
@@ -1284,6 +1349,8 @@ async fn run_platform_build(request: BuildRequest) -> Result<BuildResult, String
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             read_text_file,
             write_text_file,
@@ -1292,6 +1359,8 @@ fn main() {
             verify_signing_setup,
             ensure_permanent_android_key,
             load_permanent_android_key,
+            list_project_folder,
+            create_project_folder,
             run_platform_build
         ])
         .run(tauri::generate_context!())

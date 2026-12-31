@@ -2,6 +2,7 @@
   "name": "tauri-studio",
   "private": true,
   "version": "0.1.0",
+  "license": "MPL-2.0",
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
@@ -12,12 +13,15 @@
     "test:watch": "vitest",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
-    "tauri:build": "tauri build"
+    "tauri:build": "tauri build",
+    "release:publish": "node scripts/publish-release.mjs"
   },
   "dependencies": {
     "@monaco-editor/react": "^4.7.0",
     "@tauri-apps/api": "^2.9.0",
     "@tauri-apps/plugin-dialog": "^2.9.0",
+    "@tauri-apps/plugin-process": "^2.4.0",
+    "@tauri-apps/plugin-updater": "^2.14.1",
     "@vitejs/plugin-react": "latest",
     "lucide-react": "^0.468.0",
     "monaco-editor": "^0.52.2",
