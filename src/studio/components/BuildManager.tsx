@@ -29,6 +29,7 @@ import { loadActiveSigning, loadSigningProfiles, profileIssues, buildSigningPayl
 import { sha256Hex } from '../persistence';
 import { useStudio } from '../store';
 import { Badge, Modal } from './ui';
+import { confirmDialog } from '../confirm';
 
 type BuildTarget = 'windows' | 'macos' | 'linux' | 'android' | 'ios';
 
@@ -492,8 +493,8 @@ export default function BuildManager() {
     setLogOpen(true);
   }
 
-  function clearHistory() {
-    if (appSettings.buildConfirmClearHistory && !window.confirm('Очистить историю сборок в этом рабочем пространстве? Файлы на диске не удаляются.')) return;
+  async function clearHistory() {
+    if (appSettings.buildConfirmClearHistory && !(await confirmDialog('Очистить историю сборок в этом рабочем пространстве? Файлы на диске не удаляются.', { title: 'Очистка истории сборок', okLabel: 'Очистить', cancelLabel: 'Отмена' }))) return;
     setHistory([]);
     saveHistory([], historyLimit);
     setSelectedHistoryId(null);

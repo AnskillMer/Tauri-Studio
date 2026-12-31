@@ -39,6 +39,7 @@ import {
 } from '../signing';
 import { useStudio } from '../store';
 import { Badge, Modal, Segmented } from './ui';
+import { confirmDialog } from '../confirm';
 
 interface CheckResult {
   ok: boolean;
@@ -346,7 +347,7 @@ export default function SigningManager() {
     log('info', 'Секреты профиля подписи удалены из памяти.');
   }
 
-  function removeProfile() {
+  async function removeProfile() {
     if (!draft) return;
     const label = draft.name;
     const permanent = isPermanentProfile(draft);
@@ -354,7 +355,7 @@ export default function SigningManager() {
       const question = permanent
         ? `Удалить профиль постоянной подписи «${label}»? Файлы keystore и secrets.json останутся в папке данных Tauri Studio, но новый профиль создаст ДРУГОЙ ключ — обновления уже опубликованного приложения не примут новую подпись.`
         : `Удалить профиль подписи «${label}»? Метаданные профиля и пароли из памяти будут удалены.`;
-      if (!window.confirm(question)) return;
+      if (!(await confirmDialog(question, { title: 'Удаление профиля подписи', okLabel: 'Удалить', cancelLabel: 'Отмена' }))) return;
     }
     const next = profiles.filter((profile) => profile.id !== draft.id);
     persistProfiles(next);
@@ -641,7 +642,7 @@ export default function SigningManager() {
                 <button type="button" className="btn btn-ghost" onClick={forgetSecrets} disabled={!secretsInMemory} title="Удалить пароли этого профиля из оперативной памяти">
                   <Eraser size={14} /> Забыть пароли
                 </button>
-                <button type="button" className="btn btn-ghost danger signing-delete" onClick={removeProfile}>
+                <button type="button" className="btn btn-ghost danger signing-delete" onClick={() => void removeProfile()}>
                   <Trash2 size={14} /> Удалить профиль
                 </button>
               </div>

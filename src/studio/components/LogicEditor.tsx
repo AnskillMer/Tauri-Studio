@@ -33,6 +33,7 @@ import {
   createCondition,
 } from '../logicHelpers';
 import { Badge, IconButton, Tip } from './ui';
+import { confirmDialog } from '../confirm';
 
 const PROPERTY_LABELS: Record<string, string> = {
   opacity: 'Прозрачность (0–100)',
@@ -407,7 +408,7 @@ function RuleEditor({ rule, project }: { rule: LogicRule; project: Project }) {
             <span>{rule.enabled !== false ? 'Включено' : 'Выключено'}</span>
           </label>
           <button type="button" className="btn btn-ghost btn-sm" onClick={() => duplicateRule(rule.id)}><Copy size={13} /> Дублировать</button>
-          <button type="button" className="btn btn-ghost btn-sm danger" onClick={() => { if (window.confirm(`Удалить правило «${rule.name}»?`)) removeRule(rule.id); }}><Trash2 size={13} /> Удалить</button>
+          <button type="button" className="btn btn-ghost btn-sm danger" onClick={() => { void confirmDialog(`Удалить правило «${rule.name}»?`, { title: 'Удаление правила', okLabel: 'Удалить', cancelLabel: 'Отмена' }).then((ok) => { if (ok) removeRule(rule.id); }); }}><Trash2 size={13} /> Удалить</button>
         </div>
       </div>
 

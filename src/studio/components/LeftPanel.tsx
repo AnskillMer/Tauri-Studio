@@ -48,6 +48,7 @@ import {
 } from '../logicHelpers';
 import { BUNDLED_EXTENSION_CATALOG } from '../extensions';
 import { Badge, DynamicIcon, IconButton, Modal, Tip } from './ui';
+import { confirmDialog } from '../confirm';
 
 /* -------------------------------------------------------------------------- */
 /*  Shared small controls                                                     */
@@ -172,7 +173,7 @@ function ScreenRow({ screen, active, isStart, index, total }: { screen: Screen; 
       <div className="row-actions" onClick={(event) => event.stopPropagation()}>
         {!isStart ? <IconButton icon={<Radio size={13} />} title="Сделать стартовым" onClick={() => setStartScreen(screen.id)} size={13} /> : null}
         <IconButton icon={<Copy size={13} />} title="Дублировать экран" onClick={() => duplicateScreen(screen.id)} size={13} />
-        <IconButton icon={<Trash2 size={13} />} title={total <= 1 ? 'Нельзя удалить последний экран' : 'Удалить экран'} danger disabled={total <= 1} onClick={() => { if (window.confirm(`Удалить экран «${screen.name}» вместе с его компонентами?`)) deleteScreen(screen.id); }} size={13} />
+        <IconButton icon={<Trash2 size={13} />} title={total <= 1 ? 'Нельзя удалить последний экран' : 'Удалить экран'} danger disabled={total <= 1} onClick={() => { void confirmDialog(`Удалить экран «${screen.name}» вместе с его компонентами?`, { title: 'Удаление экрана', okLabel: 'Удалить', cancelLabel: 'Отмена' }).then((ok) => { if (ok) deleteScreen(screen.id); }); }} size={13} />
       </div>
       <span className="sr-only">{index + 1}</span>
     </div>
@@ -621,7 +622,7 @@ function ResourceCard({ resource, selectedNodeId, selectedKind }: { resource: Re
             }}
           >Применить</button>
           <button type="button" className="btn btn-ghost btn-xs" onClick={() => { setDraft(resource.name); setEditing(true); }}>Имя</button>
-          <button type="button" className="btn btn-ghost btn-xs danger" title="Удалить ресурс" onClick={() => { if (window.confirm(`Удалить ресурс «${resource.name}»? Ссылки на него в компонентах будут очищены.`)) removeResource(resource.id); }}><Trash2 size={12} /></button>
+          <button type="button" className="btn btn-ghost btn-xs danger" title="Удалить ресурс" onClick={() => { void confirmDialog(`Удалить ресурс «${resource.name}»? Ссылки на него в компонентах будут очищены.`, { title: 'Удаление ресурса', okLabel: 'Удалить', cancelLabel: 'Отмена' }).then((ok) => { if (ok) removeResource(resource.id); }); }}><Trash2 size={12} /></button>
         </div>
       </div>
     </div>

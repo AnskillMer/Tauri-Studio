@@ -19,6 +19,7 @@ import {
 import { normalizeProject, type DeviceTarget, type Project } from '../model';
 import { createProjectFolderProject, openProjectFile, openProjectFolder, type RecentProject } from '../persistence';
 import { suggestedProjectFolderName, validateFolderName } from '../folderProject';
+import { confirmDialog } from '../confirm';
 import { newProjectInStore, useStudio } from '../store';
 import { Badge, Modal, Segmented } from './ui';
 
@@ -68,14 +69,14 @@ export default function ProjectCenter() {
   const identifierValid = /^[A-Za-z0-9][A-Za-z0-9.-]*\.[A-Za-z0-9.-]+$/.test(project.settings.identifier.trim()) && !/\.\./.test(project.settings.identifier);
   const versionValid = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/.test(project.settings.appVersion.trim());
 
-  function confirmDiscard(action: string): boolean {
+  async function confirmDiscard(action: string): Promise<boolean> {
     if (!dirty) return true;
-    return window.confirm(`В текущем проекте есть несохранённые изменения (${fileName}). ${action}? Автосохранение будет перезаписано новой версией, а несохранённые правки в файл — потеряны.`);
+    return confirmDialog(`В текущем проекте есть несохранённые изменения (${fileName}). ${action}? Автосохранение будет перезаписано новой версией, а несохранённые правки в файл — потеряны.`, { title: 'Несохранённые изменения', okLabel: 'Продолжить', cancelLabel: 'Отмена' });
   }
 
-  function createProject(starter: boolean) {
+  async function createProject(starter: boolean) {
     const name = options.name.trim() || 'Новое приложение';
-    if (!confirmDiscard('Создать новый проект')) return;
+    if (!(await confirmDiscard('Создать новый проект'))) return;
     const next = newProjectInStore(name, options.target, starter);
     replaceProject(next, { markSaved: false });
     setNotice({ tone: 'ok', text: `Создан проект «${next.name}» (${options.target === 'mobile' ? 'Mobile' : 'Desktop'}, ${starter ? 'со стартовым контентом' : 'пустой'}). Не забудьте сохранить его в файл.` });
@@ -84,7 +85,7 @@ export default function ProjectCenter() {
 
   async function openFile() {
     if (busy) return;
-    if (!confirmDiscard('Открыть другой проект из файла')) return;
+    if (!(await confirmDiscard('Открыть другой проект из файла'))) return;
     setBusy(true);
     setNotice(null);
     try {
@@ -108,7 +109,7 @@ export default function ProjectCenter() {
 
   async function openFolder() {
     if (busy) return;
-    if (!confirmDiscard('Открыть проект из папки')) return;
+    if (!(await confirmDiscard('Открыть проект из папки'))) return;
     setBusy(true);
     setNotice(null);
     try {
@@ -139,7 +140,7 @@ export default function ProjectCenter() {
       setNotice({ tone: 'bad', text: folderError });
       return;
     }
-    if (!confirmDiscard('Создать новый проект в папке')) return;
+    if (!(await confirmDiscard('Создать новый проект в папке'))) return;
     setBusy(true);
     setNotice(null);
     try {
@@ -168,7 +169,7 @@ export default function ProjectCenter() {
       setNotice({ tone: 'info', text: `Файл «${recent.fileName}» сохранён как «${recent.name}», но браузерная версия не имеет постоянного доступа к пути на диске. Нажмите «Открыть файл» и выберите его вручную.` });
       return;
     }
-    if (!confirmDiscard('Открыть проект из недавних')) return;
+    if (!(await confirmDiscard('Открыть проект из недавних'))) return;
     setBusy(true);
     setNotice(null);
     try {
@@ -187,8 +188,8 @@ export default function ProjectCenter() {
     }
   }
 
-  function forgetAutosaveNow() {
-    if (!window.confirm('Удалить автосохранение из локального хранилища? Текущий проект останется открытым, но при следующем запуске он не восстановится автоматически.')) return;
+  async function forgetAutosaveNow() {
+    if (!(await confirmDialog('Удалить автосохранение из локального хранилища? Текущий проект останется открытым, но при следующем запуске он не восстановится автоматически.', { title: 'Удаление автосохранения', okLabel: 'Удалить', cancelLabel: 'Отмена' }))) return;
     forgetAutosave();
     setNotice({ tone: 'info', text: 'Автосохранение удалено. Текущий проект остаётся открытым; новое автосохранение появится после следующего изменения.' });
     log('info', 'Автосохранение удалено пользователем.');
@@ -246,8 +247,8 @@ export default function ProjectCenter() {
               />
             </div>
             <div className="project-create-actions">
-              <button type="button" className="btn btn-primary" onClick={() => createProject(true)}><Rocket size={14} /> Со стартовым контентом</button>
-              <button type="button" className="btn btn-ghost" onClick={() => createProject(false)}><Plus size={14} /> Пустой проект</button>
+              <button type="button" className="btn btn-primary" onClick={() => void createProject(true)}><Rocket size={14} /> Со стартовым контентом</button>
+              <button type="button" className="btn btn-ghost" onClick={() => void createProject(false)}><Plus size={14} /> Пустой проект</button>
             </div>
             <p className="side-hint">Стартовый проект содержит готовый экран с примерами компонентов, переменной и правилом логики — удобно, чтобы сразу увидеть предпросмотр и генерацию. Пустой проект — один чистый экран.</p>
           </section>
@@ -306,7 +307,7 @@ export default function ProjectCenter() {
             </div>
             <div className="project-create-actions">
               <button type="button" className="btn btn-ghost btn-sm" onClick={saveAutosaveNow}><Clock size={13} /> Сохранить автосохранение сейчас</button>
-              <button type="button" className="btn btn-ghost btn-sm danger" onClick={forgetAutosaveNow} disabled={!autosavedAt} title="Удалить рабочую копию из localStorage"><Trash2 size={13} /> Удалить автосохранение</button>
+              <button type="button" className="btn btn-ghost btn-sm danger" onClick={() => void forgetAutosaveNow()} disabled={!autosavedAt} title="Удалить рабочую копию из localStorage"><Trash2 size={13} /> Удалить автосохранение</button>
             </div>
             <p className="side-hint">Автосохранение не заменяет сохранение в файл: оно живёт только в этом браузере/окне и ограничено размером около 4,5 МБ (встроенные ресурсы быстро увеличивают проект).</p>
           </section>

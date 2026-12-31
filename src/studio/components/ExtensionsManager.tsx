@@ -20,6 +20,7 @@ import {
 } from '../extensions';
 import { useStudio } from '../store';
 import { Badge, Modal } from './ui';
+import { confirmDialog } from '../confirm';
 
 interface UploadState {
   fileName: string;
@@ -92,13 +93,13 @@ export default function ExtensionsManager() {
     if (upload?.package?.id === pkg.id) setUpload({ ...upload, installed: true, checksum: result.extension.checksum, installing: false });
   }
 
-  function uninstall(pkg: ExtensionPackage) {
+  async function uninstall(pkg: ExtensionPackage) {
     const used = usageById.get(pkg.id) ?? 0;
     if (used > 0) {
       setErrors((previous) => ({ ...previous, [pkg.id]: `Расширение используется в ${used} компонент(ах) на экранах. Сначала удалите эти компоненты с холста.` }));
       return;
     }
-    if (!window.confirm(`Удалить расширение «${pkg.name}» из проекта? Компоненты расширения исчезнут из палитры; JSON-проект и исходники будут обновлены.`)) return;
+    if (!(await confirmDialog(`Удалить расширение «${pkg.name}» из проекта? Компоненты расширения исчезнут из палитры; JSON-проект и исходники будут обновлены.`, { title: 'Удаление расширения', okLabel: 'Удалить', cancelLabel: 'Отмена' }))) return;
     uninstallExtension(pkg.id);
     setErrors((previous) => ({ ...previous, [pkg.id]: '' }));
   }
@@ -265,7 +266,7 @@ export default function ExtensionsManager() {
                       ) : (
                         <>
                           {needsUpdate ? <button type="button" className="btn btn-primary btn-sm" onClick={() => void install(pkg)}><Download size={13} /> Обновить до {pkg.version}</button> : null}
-                          <button type="button" className="btn btn-ghost btn-sm" onClick={() => uninstall(pkg)} disabled={used > 0} title={used > 0 ? `Используется в ${used} компонент(ах) на экранах` : 'Удалить расширение из проекта'}>
+                          <button type="button" className="btn btn-ghost btn-sm" onClick={() => void uninstall(pkg)} disabled={used > 0} title={used > 0 ? `Используется в ${used} компонент(ах) на экранах` : 'Удалить расширение из проекта'}>
                             <Trash2 size={13} /> Удалить
                           </button>
                         </>

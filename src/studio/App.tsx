@@ -66,6 +66,7 @@ import SigningManager from './components/SigningManager';
 import SettingsModal from './components/SettingsModal';
 import UpdateModal from './components/UpdateModal';
 import { ContextMenu, type ContextMenuRequest } from './components/ContextMenu';
+import { confirmDialog } from './confirm';
 import { Modal } from './components/ui';
 import { applySettingsToDocument } from './settings';
 import { useUpdater } from './useUpdater';
@@ -251,7 +252,7 @@ export default function App() {
 
   const openProject = useCallback(async () => {
     const store = useStudio.getState();
-    if (store.appSettings.confirmUnsavedOpen && store.dirty && !window.confirm(`В проекте «${store.project.name}» есть несохранённые изменения. Открыть другой проект? Несохранённые правки будут потеряны (автосохранение перезапишется).`)) return;
+    if (store.appSettings.confirmUnsavedOpen && store.dirty && !(await confirmDialog(`В проекте «${store.project.name}» есть несохранённые изменения. Открыть другой проект? Несохранённые правки будут потеряны (автосохранение перезапишется).`, { title: 'Несохранённые изменения', okLabel: 'Открыть', cancelLabel: 'Отмена' }))) return;
     try {
       const opened = await openProjectFile();
       if (!opened) return;
@@ -265,7 +266,7 @@ export default function App() {
 
   const openFolderProject = useCallback(async () => {
     const store = useStudio.getState();
-    if (store.appSettings.confirmUnsavedOpen && store.dirty && !window.confirm(`В проекте «${store.project.name}» есть несохранённые изменения. Открыть проект из другой папки? Несохранённые правки будут потеряны (автосохранение перезапишется).`)) return;
+    if (store.appSettings.confirmUnsavedOpen && store.dirty && !(await confirmDialog(`В проекте «${store.project.name}» есть несохранённые изменения. Открыть проект из другой папки? Несохранённые правки будут потеряны (автосохранение перезапишется).`, { title: 'Несохранённые изменения', okLabel: 'Открыть папку', cancelLabel: 'Отмена' }))) return;
     try {
       const opened = await openProjectFolder();
       if (!opened) return;
@@ -424,7 +425,7 @@ export default function App() {
     };
   }, [openMenu]);
 
-  function closeTab(screenId: string) {
+  async function closeTab(screenId: string) {
     const store = useStudio.getState();
     if (store.project.screens.length <= 1) {
       store.log('warn', 'В проекте должен остаться хотя бы один экран — удаление последнего экрана заблокировано.');
@@ -433,7 +434,7 @@ export default function App() {
     const screen = store.project.screens.find((item) => item.id === screenId);
     if (!screen) return;
     const hasNodes = screen.nodes.length > 0;
-    if (store.appSettings.confirmDeleteScreen && hasNodes && !window.confirm(`Удалить ${screen.type === 'window' ? 'окно' : 'экран'} «${screen.name}» и все его компоненты (${screen.nodes.length})? Действие можно отменить через Ctrl+Z.`)) return;
+    if (store.appSettings.confirmDeleteScreen && hasNodes && !(await confirmDialog(`Удалить ${screen.type === 'window' ? 'окно' : 'экран'} «${screen.name}» и все его компоненты (${screen.nodes.length})? Действие можно отменить через Ctrl+Z.`, { title: 'Удаление экрана', okLabel: 'Удалить', cancelLabel: 'Отмена' }))) return;
     store.deleteScreen(screenId);
   }
 
@@ -458,7 +459,7 @@ export default function App() {
         { label: 'Дублировать', icon: <Square size={14} />, onSelect: () => store.duplicateScreen(screen.id) },
         { label: 'Сделать стартовым', icon: <Play size={14} />, checked: store.project.startScreenId === screen.id, disabled: store.project.startScreenId === screen.id, onSelect: () => store.setStartScreen(screen.id) },
         { separator: true },
-        { label: 'Удалить', icon: <X size={14} />, danger: true, shortcut: 'Del', disabled: store.project.screens.length <= 1, onSelect: () => closeTab(screen.id) },
+        { label: 'Удалить', icon: <X size={14} />, danger: true, shortcut: 'Del', disabled: store.project.screens.length <= 1, onSelect: () => void closeTab(screen.id) },
       ],
     });
   }
@@ -544,7 +545,7 @@ export default function App() {
         { label: 'Новое окно', icon: <AppWindow size={14} />, onSelect: () => addScreenFromMenu('window') },
         { label: 'Дублировать экран', disabled: !activeScreen, onSelect: () => actions().duplicateScreen(activeScreen.id) },
         { label: 'Сделать экран стартовым', disabled: project.startScreenId === activeScreen.id, onSelect: () => actions().setStartScreen(activeScreen.id) },
-        { label: 'Удалить экран', danger: true, disabled: project.screens.length <= 1, onSelect: () => closeTab(activeScreen.id) },
+        { label: 'Удалить экран', danger: true, disabled: project.screens.length <= 1, onSelect: () => void closeTab(activeScreen.id) },
         { separator: true },
         { label: 'Ресурсы экрана', icon: <Layers size={14} />, onSelect: () => setUI({ leftOpen: true, leftTab: 'resources' }) },
         { label: 'Переменные и события', icon: <Workflow size={14} />, onSelect: () => setUI({ view: 'logic' }) },
@@ -710,7 +711,7 @@ export default function App() {
                 <span className="screen-tab-name">{screen.name}</span>
                 {screen.id === project.startScreenId ? <span className="screen-start-tag" title="Стартовый экран приложения">старт</span> : null}
               </button>
-              <button type="button" className="screen-tab-close" onClick={() => closeTab(screen.id)} title="Закрыть и удалить экран" aria-label={`Удалить экран ${screen.name}`}>
+              <button type="button" className="screen-tab-close" onClick={() => void closeTab(screen.id)} title="Закрыть и удалить экран" aria-label={`Удалить экран ${screen.name}`}>
                 <X size={12} />
               </button>
             </div>
