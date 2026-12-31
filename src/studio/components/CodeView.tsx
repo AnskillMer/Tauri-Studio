@@ -112,6 +112,18 @@ export default function CodeView() {
   const replaceProject = useStudio((state) => state.replaceProject);
   const updateSettings = useStudio((state) => state.updateSettings);
   const log = useStudio((state) => state.log);
+  const appSettings = useStudio((state) => state.appSettings);
+
+  const editorOptions = useMemo<monaco.editor.IStandaloneEditorConstructionOptions>(() => ({
+    ...EDITOR_OPTIONS,
+    minimap: { enabled: appSettings.codeMinimap },
+    fontSize: appSettings.codeFontSize,
+    lineHeight: appSettings.codeLineHeight,
+    fontLigatures: appSettings.codeLigatures,
+    tabSize: Number(appSettings.codeTabSize) || 2,
+    wordWrap: appSettings.codeWordWrap ? 'on' : 'off',
+    lineNumbers: appSettings.codeLineNumbers as 'on' | 'relative' | 'off',
+  }), [appSettings.codeMinimap, appSettings.codeFontSize, appSettings.codeLineHeight, appSettings.codeLigatures, appSettings.codeTabSize, appSettings.codeWordWrap, appSettings.codeLineNumbers]);
 
   const jsonFromProject = useMemo(() => JSON.stringify(project, null, 2), [project]);
   const tsxSource = useMemo(() => generateReactSource(project, project.target), [project]);
@@ -314,7 +326,7 @@ export default function CodeView() {
             path="file:///App.tsx"
             theme={monacoTheme}
             value={tsxSource}
-            options={{ ...EDITOR_OPTIONS, readOnly: true, wordWrap: 'off', domReadOnly: true }}
+            options={{ ...editorOptions, readOnly: true, domReadOnly: true }}
           />
         ) : null}
         {codeTab === 'json' ? (
@@ -332,7 +344,7 @@ export default function CodeView() {
               setJsonError(null);
               setNotice(null);
             }}
-            options={{ ...EDITOR_OPTIONS, wordWrap: 'off', formatOnPaste: true, formatOnType: false }}
+            options={{ ...editorOptions, formatOnPaste: true, formatOnType: false }}
           />
         ) : null}
         {codeTab === 'css' ? (
@@ -348,7 +360,7 @@ export default function CodeView() {
               setCssDirty(next !== cssFromProject);
               setNotice(null);
             }}
-            options={{ ...EDITOR_OPTIONS, wordWrap: 'on' }}
+            options={{ ...editorOptions }}
           />
         ) : null}
       </div>

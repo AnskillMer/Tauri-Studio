@@ -8,8 +8,45 @@ import { normalizeProject, type Project } from './model';
 
 const AUTOSAVE_KEY = 'tauri-studio.autosave.v1';
 const WORKSPACE_KEY = 'tauri-studio.workspace.v1';
+const LAYOUT_KEY = 'tauri-studio.layout.v1';
 const FILE_HANDLE_KEY = 'tauri-studio.file-handle.v1';
 const MAX_AUTOSAVE_BYTES = 4_500_000;
+
+export interface LayoutState {
+  leftOpen: boolean;
+  rightOpen: boolean;
+  bottomOpen: boolean;
+  leftWidth: number;
+  rightWidth: number;
+  bottomHeight: number;
+}
+
+/** Panel sizes and visibility remembered between launches (when enabled in settings). */
+export function loadLayoutState(): Partial<LayoutState> | null {
+  try {
+    const raw = localStorage.getItem(LAYOUT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const result: Partial<LayoutState> = {};
+    if (typeof parsed.leftOpen === 'boolean') result.leftOpen = parsed.leftOpen;
+    if (typeof parsed.rightOpen === 'boolean') result.rightOpen = parsed.rightOpen;
+    if (typeof parsed.bottomOpen === 'boolean') result.bottomOpen = parsed.bottomOpen;
+    if (typeof parsed.leftWidth === 'number' && Number.isFinite(parsed.leftWidth)) result.leftWidth = parsed.leftWidth;
+    if (typeof parsed.rightWidth === 'number' && Number.isFinite(parsed.rightWidth)) result.rightWidth = parsed.rightWidth;
+    if (typeof parsed.bottomHeight === 'number' && Number.isFinite(parsed.bottomHeight)) result.bottomHeight = parsed.bottomHeight;
+    return result;
+  } catch {
+    return null;
+  }
+}
+
+export function saveLayoutState(layout: LayoutState): void {
+  try {
+    localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout));
+  } catch {
+    // Layout memory is a convenience; the IDE keeps working without it.
+  }
+}
 
 export interface AutosaveEnvelope {
   savedAt: string;
@@ -86,11 +123,12 @@ export function loadAutosave(): AutosaveEnvelope | null {
   }
 }
 
-export function writeAutosave(envelope: AutosaveEnvelope): boolean {
+export function writeAutosave(envelope: AutosaveEnvelope, maxBytes = MAX_AUTOSAVE_BYTES): boolean {
   try {
     const payload = JSON.stringify(envelope);
     // Keep the latest valid autosave if embedded resources make the project too large.
-    if (payload.length > MAX_AUTOSAVE_BYTES) return false;
+    const limit = Number.isFinite(maxBytes) && maxBytes > 0 ? maxBytes : MAX_AUTOSAVE_BYTES;
+    if (payload.length > limit) return false;
     localStorage.setItem(AUTOSAVE_KEY, payload);
     return true;
   } catch {
@@ -295,8 +333,9 @@ export async function sha256Hex(contents: string): Promise<string> {
   return Array.from(new Uint8Array(bytes)).map((byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
-export function rememberRecentProject(preferences: WorkspacePreferences, recent: RecentProject): WorkspacePreferences {
-  const next = [recent, ...preferences.recentProjects.filter((item) => item.fileName !== recent.fileName || item.path !== recent.path)].slice(0, 8);
+export function rememberRecentProject(preferences: WorkspacePreferences, recent: RecentProject, limit = 8): WorkspacePreferences {
+  const max = Number.isFinite(limit) ? Math.min(30, Math.max(1, Math.round(limit))) : 8;
+  const next = [recent, ...preferences.recentProjects.filter((item) => item.fileName !== recent.fileName || item.path !== recent.path)].slice(0, max);
   return { ...preferences, recentProjects: next };
 }
 

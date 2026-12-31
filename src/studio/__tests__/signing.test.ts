@@ -2,9 +2,14 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   buildSigningPayload,
   clearProfileSecrets,
+  createPermanentSigningProfile,
   createSigningProfile,
+  hasPermanentKey,
   hasStoredSecrets,
+  isPlatformPostponed,
+  isPermanentProfile,
   loadSigningProfiles,
+  platformPostponedMessage,
   profileIssues,
   saveSigningProfiles,
   setProfileSecrets,
@@ -39,7 +44,9 @@ describe('профили подписи', () => {
     const macos = createSigningProfile('macos');
     expect(profileIssues(macos).join(' ')).toMatch(/identity/i);
     expect(profileIssues({ ...macos, macosIdentity: 'Developer ID Application: Example', appleTeamId: 'short' }).join(' ')).toMatch(/Team ID/);
-    expect(profileIssues({ ...macos, macosIdentity: 'Developer ID Application: Example', appleTeamId: 'AB12CD34EF' })).toEqual([]);
+    const macosFilled = profileIssues({ ...macos, macosIdentity: 'Developer ID Application: Example', appleTeamId: 'AB12CD34EF' });
+    expect(macosFilled).toHaveLength(1);
+    expect(macosFilled.join(' ')).toMatch(/2032/);
 
     const android = createSigningProfile('android');
     expect(profileIssues(android)).toHaveLength(2);
@@ -82,5 +89,62 @@ describe('профили подписи', () => {
     const payload = buildSigningPayload(profile);
     expect(payload).toMatchObject({ macosIdentity: 'Apple Distribution: Example', appleId: 'dev@example.com', appleTeamId: 'AB12CD34EF' });
     expect(payload.applePassword).toBeUndefined();
+  });
+});
+
+describe('постоянная подпись и отложенные платформы', () => {
+  beforeEach(() => {
+    (globalThis as { localStorage?: Storage }).localStorage = memoryStorage();
+  });
+  afterEach(() => {
+    delete (globalThis as { localStorage?: Storage }).localStorage;
+  });
+
+  it('macOS и iOS отложены до 2032 года, Android и Windows активны', () => {
+    expect(isPlatformPostponed('macos')).toBe(true);
+    expect(isPlatformPostponed('ios')).toBe(true);
+    expect(isPlatformPostponed('android')).toBe(false);
+    expect(isPlatformPostponed('windows')).toBe(false);
+    expect(platformPostponedMessage('ios')).toMatch(/2032/);
+    expect(platformPostponedMessage('ios')).toMatch(/Android, Windows и Linux/);
+  });
+
+  it('постоянный профиль Android требует созданный ключ и отпечаток', () => {
+    const profile = createPermanentSigningProfile('release key!');
+    expect(isPermanentProfile(profile)).toBe(true);
+    expect(profile.permanent).toBe(true);
+    expect(profile.androidKeyAlias).toBe('releasekey');
+    expect(hasPermanentKey(profile)).toBe(false);
+
+    const fresh = profileIssues(profile).join(' ');
+    expect(fresh).toMatch(/не создан или не загружен/);
+    expect(fresh).toMatch(/отпечатка SHA-256/);
+
+    const ready = {
+      ...profile,
+      androidKeystore: '/home/user/.local/share/tauri-studio/signing/sign-perm-1.jks',
+      androidFingerprint: 'AA:BB:CC',
+    };
+    expect(hasPermanentKey(ready)).toBe(true);
+    expect(profileIssues(ready)).toEqual([]);
+    expect(buildSigningPayload(ready)).toMatchObject({
+      androidKeystore: ready.androidKeystore,
+      androidKeyAlias: 'releasekey',
+    });
+  });
+
+  it('признак постоянного ключа сохраняется только для Android', () => {
+    const permanent = {
+      ...createPermanentSigningProfile(),
+      androidKeystore: '/data/signing/key.jks',
+      androidFingerprint: 'AA:BB',
+    };
+    const windows = { ...createSigningProfile('windows'), windowsThumbprint: 'AA BB CC DD EE FF 00 11 22 33 44 55 66 77 88 99 AA BB CC DD', permanent: true } as unknown as typeof permanent;
+    saveSigningProfiles([permanent, windows]);
+    const loaded = loadSigningProfiles();
+    expect(loaded.find((item) => item.platform === 'android')?.permanent).toBe(true);
+    expect(loaded.find((item) => item.platform === 'android')?.androidFingerprint).toBe('AA:BB');
+    expect(loaded.find((item) => item.platform === 'windows')?.permanent).toBeUndefined();
+    expect(isPermanentProfile(loaded.find((item) => item.platform === 'windows')!)).toBe(false);
   });
 });

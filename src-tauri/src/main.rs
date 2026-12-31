@@ -8,9 +8,15 @@
 //! * `run_platform_build` — generates a standalone Tauri 2 project from the
 //!   current visual project and runs the real Tauri CLI build commands.
 //! * `verify_signing_setup` — checks that the user's own signing material is
-//!   reachable (never generates keys or certificates).
+//!   reachable.
+//! * `ensure_permanent_android_key` / `load_permanent_android_key` — one
+//!   permanent Android upload key generated once in the app data folder and
+//!   reused for every release, so updates keep the same signature.
+//!
+//! macOS and iOS builds/signing are postponed until 2032 and rejected here.
 
 use serde::{Deserialize, Serialize};
+use tauri::Manager;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::time::Instant;
@@ -18,6 +24,20 @@ use std::time::Instant;
 const MAX_TEXT_FILE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_ARTIFACTS: usize = 80;
 const MAX_ARTIFACT_SCAN_DEPTH: usize = 9;
+
+/// Platforms postponed until 2032. Active directions: Android, Windows, Linux.
+const POSTPONED_PLATFORMS: &[&str] = &["macos", "ios"];
+
+fn postponed_platform(target: &str) -> Option<String> {
+    if POSTPONED_PLATFORMS.contains(&target) {
+        let label = if target == "macos" { "macOS" } else { "iOS" };
+        Some(format!(
+            "Платформа {label} отложена до 2032 года и пока недоступна. Активные направления Tauri Studio: Android, Windows и Linux."
+        ))
+    } else {
+        None
+    }
+}
 
 /* -------------------------------------------------------------------------- */
 /*  Shared types                                                              */
@@ -121,6 +141,17 @@ struct SigningCheck {
 struct SigningCheckResult {
     ok: bool,
     detail: String,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct PermanentAndroidKey {
+    keystore: String,
+    alias: String,
+    password: String,
+    fingerprint: String,
+    created: bool,
+    created_at: u64,
 }
 
 /* -------------------------------------------------------------------------- */
@@ -395,6 +426,9 @@ fn inspect_environment(target: &str) -> EnvironmentReport {
 
 #[tauri::command]
 async fn inspect_build_environment(target: String) -> Result<EnvironmentReport, String> {
+    if let Some(message) = postponed_platform(&target) {
+        return Err(message);
+    }
     tauri::async_runtime::spawn_blocking(move || inspect_environment(&target))
         .await
         .map_err(|e| format!("Не удалось выполнить проверку окружения: {e}"))
@@ -494,9 +528,225 @@ fn verify_signing(target: &str, signing: &SigningCheck) -> SigningCheckResult {
 
 #[tauri::command]
 async fn verify_signing_setup(target: String, signing: SigningCheck) -> Result<SigningCheckResult, String> {
+    if let Some(message) = postponed_platform(&target) {
+        return Ok(SigningCheckResult { ok: false, detail: message });
+    }
     tauri::async_runtime::spawn_blocking(move || verify_signing(&target, &signing))
         .await
         .map_err(|e| format!("Не удалось выполнить проверку подписи: {e}"))
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Permanent Android signing key                                             */
+/* -------------------------------------------------------------------------- */
+
+fn safe_profile_id(profile_id: &str) -> Result<String, String> {
+    let cleaned: String = profile_id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .collect();
+    if cleaned.is_empty() || cleaned.len() > 80 || cleaned != profile_id {
+        return Err("Некорректный идентификатор профиля подписи. Допустимы латинские буквы, цифры, дефис и подчёркивание.".into());
+    }
+    Ok(cleaned)
+}
+
+fn signing_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    let base = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("Не удалось определить папку данных приложения: {e}"))?;
+    let dir = base.join("signing");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Не удалось создать папку {}: {e}", dir.display()))?;
+    Ok(dir)
+}
+
+fn permanent_secret_path(dir: &Path, id: &str) -> PathBuf {
+    dir.join(format!("{id}.secrets.json"))
+}
+
+/// Strong random password made of unambiguous alphanumerics. The value is
+/// generated once, stored only in the app data folder (mode 0600) and reused
+/// together with the same keystore for every release.
+fn random_password() -> String {
+    use sha2::{Digest, Sha256};
+    const ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let mut secret = format!("{:?}-{}-{}", now, std::process::id(), &now as *const u128 as usize);
+    let mut out = String::with_capacity(44);
+    let mut round = 0u32;
+    while out.len() < 44 {
+        let mut hasher = Sha256::new();
+        hasher.update(secret.as_bytes());
+        hasher.update(round.to_le_bytes());
+        hasher.update(now.to_le_bytes());
+        let digest = hasher.finalize();
+        for byte in digest.iter() {
+            let index = (*byte as usize + round as usize) % ALPHABET.len();
+            out.push(ALPHABET[index] as char);
+            if out.len() >= 44 {
+                break;
+            }
+        }
+        round = round.wrapping_add(1);
+        secret = format!("{:016x}{:016x}{}", now, round, secret.len());
+    }
+    out
+}
+
+fn write_secret_file(path: &Path, contents: &str) -> Result<(), String> {
+    std::fs::write(path, contents).map_err(|e| format!("Не удалось записать {}: {e}", path.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+            .map_err(|e| format!("Не удалось ограничить права на {}: {e}", path.display()))?;
+    }
+    Ok(())
+}
+
+fn keytool_sha256(keystore: &Path, password: &str, alias: &str) -> String {
+    let path = keystore.to_string_lossy().to_string();
+    match run_capture("keytool", &["-list", "-v", "-keystore", &path, "-storepass", password, "-alias", alias]) {
+        Ok((true, text)) => {
+            for line in text.lines() {
+                let upper = line.trim().to_ascii_uppercase();
+                if let Some(position) = upper.find("SHA256:") {
+                    return upper[position + 7..].trim().to_string();
+                }
+            }
+            String::new()
+        }
+        _ => String::new(),
+    }
+}
+
+fn read_permanent_key(dir: &Path, id: &str) -> Result<Option<PermanentAndroidKey>, String> {
+    let path = permanent_secret_path(dir, id);
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let raw = std::fs::read_to_string(&path).map_err(|e| format!("Не удалось прочитать {}: {e}", path.display()))?;
+    let mut key: PermanentAndroidKey = serde_json::from_str(&raw)
+        .map_err(|e| format!("Файл постоянного ключа {} повреждён: {e}", path.display()))?;
+    if !Path::new(&key.keystore).is_file() {
+        return Err(format!(
+            "Keystore постоянного ключа не найден: {}. Не пересоздавайте ключ без резервной копии: новая подпись не подойдёт для обновлений уже опубликованного приложения. Восстановите keystore и файл {}.secrets.json из резервной копии.",
+            key.keystore, id
+        ));
+    }
+    key.created = false;
+    Ok(Some(key))
+}
+
+fn ensure_permanent_key(app: &tauri::AppHandle, profile_id: &str, alias: &str, dname: &str, validity_days: u32) -> Result<PermanentAndroidKey, String> {
+    let id = safe_profile_id(profile_id)?;
+    let dir = signing_dir(app)?;
+    if let Some(existing) = read_permanent_key(&dir, &id)? {
+        return Ok(existing);
+    }
+    let alias = alias.trim();
+    if alias.is_empty()
+        || alias.len() > 64
+        || !alias.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-')
+    {
+        return Err("Alias постоянного ключа: латинские буквы, цифры, точка, дефис и подчёркивание, до 64 символов.".into());
+    }
+    let dname = dname.trim();
+    let dname = if dname.is_empty() { "CN=Tauri Studio, O=Tauri Studio, C=RU" } else { dname };
+    if dname.len() > 200 || dname.chars().any(|c| c.is_control()) {
+        return Err("Некорректное имя владельца ключа (dname).".into());
+    }
+    let keystore = dir.join(format!("{id}.jks"));
+    if keystore.exists() {
+        return Err(format!(
+            "Файл {} уже существует, но данные о постоянном ключе не найдены. Tauri Studio не перезаписывает существующий keystore, чтобы не потерять прежнюю подпись. Восстановите файл {}.secrets.json из резервной копии или создайте другой профиль.",
+            keystore.display(),
+            id
+        ));
+    }
+    let days = validity_days.clamp(365, 36500).to_string();
+    let password = random_password();
+    let keystore_path = keystore.to_string_lossy().to_string();
+    let result = run_capture(
+        "keytool",
+        &[
+            "-genkeypair",
+            "-keystore",
+            &keystore_path,
+            "-storetype",
+            "PKCS12",
+            "-storepass",
+            &password,
+            "-keypass",
+            &password,
+            "-alias",
+            alias,
+            "-keyalg",
+            "RSA",
+            "-keysize",
+            "4096",
+            "-validity",
+            &days,
+            "-dname",
+            dname,
+        ],
+    );
+    match result {
+        Ok((true, _)) => {}
+        Ok((false, text)) => {
+            let safe = first_line(&text).replace(&password, "***");
+            let _ = std::fs::remove_file(&keystore);
+            return Err(format!("keytool не создал постоянный ключ: {safe}"));
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err("Утилита keytool не найдена в PATH. Она входит в состав JDK 17+ (папка bin); установите JDK и перезапустите Tauri Studio.".into());
+        }
+        Err(error) => return Err(format!("Не удалось запустить keytool: {error}")),
+    }
+    let fingerprint = keytool_sha256(&keystore, &password, alias);
+    let created_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let record = PermanentAndroidKey {
+        keystore: keystore_path,
+        alias: alias.to_string(),
+        password,
+        fingerprint,
+        created: true,
+        created_at,
+    };
+    let json = serde_json::to_string_pretty(&record).map_err(|e| format!("Не удалось сериализовать данные ключа: {e}"))?;
+    write_secret_file(&permanent_secret_path(&dir, &id), &json)?;
+    Ok(record)
+}
+
+#[tauri::command]
+async fn ensure_permanent_android_key(
+    app: tauri::AppHandle,
+    profile_id: String,
+    alias: String,
+    dname: String,
+    validity_days: u32,
+) -> Result<PermanentAndroidKey, String> {
+    tauri::async_runtime::spawn_blocking(move || ensure_permanent_key(&app, &profile_id, &alias, &dname, validity_days))
+        .await
+        .map_err(|e| format!("Не удалось создать постоянный ключ: {e}"))?
+}
+
+#[tauri::command]
+async fn load_permanent_android_key(app: tauri::AppHandle, profile_id: String) -> Result<Option<PermanentAndroidKey>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let id = safe_profile_id(&profile_id)?;
+        let dir = signing_dir(&app)?;
+        read_permanent_key(&dir, &id)
+    })
+    .await
+    .map_err(|e| format!("Не удалось загрузить постоянный ключ: {e}"))?
 }
 
 /* -------------------------------------------------------------------------- */
@@ -1019,6 +1269,9 @@ fn run_build(request: BuildRequest) -> Result<BuildResult, String> {
 
 #[tauri::command]
 async fn run_platform_build(request: BuildRequest) -> Result<BuildResult, String> {
+    if let Some(message) = postponed_platform(&request.target) {
+        return Err(message);
+    }
     tauri::async_runtime::spawn_blocking(move || run_build(request))
         .await
         .map_err(|e| format!("Сборочный поток завершился аварийно: {e}"))?
@@ -1037,6 +1290,8 @@ fn main() {
             project_sha256,
             inspect_build_environment,
             verify_signing_setup,
+            ensure_permanent_android_key,
+            load_permanent_android_key,
             run_platform_build
         ])
         .run(tauri::generate_context!())

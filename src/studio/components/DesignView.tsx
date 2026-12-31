@@ -1,26 +1,37 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import {
   AlignCenterHorizontal,
+  ArrowDown,
+  ArrowUp,
+  ChevronsDown,
+  ChevronsUp,
+  Copy,
+  ClipboardPaste,
+  Eye,
+  EyeOff,
+  Frame,
   Grid3X3,
+  Group as GroupIcon,
   Magnet,
   Maximize,
   Minus,
   Monitor,
+  Pencil,
   Plus,
   Ruler,
   Scan,
+  Scissors,
+  Settings2,
   Smartphone,
   Trash2,
   Ungroup,
-  Group as GroupIcon,
-  Copy,
-  ClipboardPaste,
 } from 'lucide-react';
 import { clamp, deviceSize, findNode, type DeviceTarget, type SceneNode, type Screen } from '../model';
 import { getComponentDef } from '../registry';
 import { useStudio } from '../store';
 import { fillToCss, RuntimeNode, type RuntimeSnapshot } from '../../runtime/generatedRuntime';
 import { IconButton, ToolButton } from './ui';
+import { ContextMenu, type ContextMenuRequest } from './ContextMenu';
 
 type ResizeCorner = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
 type RadiusCorner = 'topLeft' | 'topRight' | 'bottomRight' | 'bottomLeft';
@@ -218,12 +229,16 @@ export default function DesignView() {
   const beginInteraction = useStudio((state) => state.beginInteraction);
   const addComponent = useStudio((state) => state.addComponent);
   const setTarget = useStudio((state) => state.setTarget);
+  const appSettings = useStudio((state) => state.appSettings);
+  const hasNodesClipboard = useStudio((state) => Boolean(state.nodesClipboard));
+  const hasStyleClipboard = useStudio((state) => Boolean(state.propsClipboard));
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<HTMLDivElement>(null);
   const gestureRef = useRef<Gesture | null>(null);
   const [guides, setGuides] = useState<{ x: number | null; y: number | null }>({ x: null, y: null });
   const [dragOver, setDragOver] = useState(false);
+  const [menu, setMenu] = useState<ContextMenuRequest | null>(null);
 
   const zoom = ui.zoom / 100;
   const size = deviceSize(project, project.target);
@@ -270,8 +285,10 @@ export default function DesignView() {
       event.preventDefault();
       const state = useStudio.getState();
       if (state.ui.view !== 'design') return;
-      const step = event.deltaY < 0 ? 10 : -10;
-      const next = clamp(Math.round((state.ui.zoom + step) / 5) * 5, 25, 200);
+      const prefs = state.appSettings;
+      if (!prefs.canvasWheelZoom) return;
+      const delta = prefs.canvasWheelStep;
+      const next = clamp(state.ui.zoom + (event.deltaY < 0 ? delta : -delta), 25, 200);
       if (next !== state.ui.zoom) state.setUI({ zoom: next });
     };
     element.addEventListener('wheel', onWheel, { passive: false });
@@ -329,7 +346,8 @@ export default function DesignView() {
         const py = (event.clientY - frame.top) / gesture.zoom;
         const angle = (Math.atan2(py - gesture.centerY, px - gesture.centerX) * 180) / Math.PI;
         let rotation = gesture.startRotation + angle - gesture.startAngle;
-        if (event.shiftKey) rotation = Math.round(rotation / 15) * 15;
+        const rotationStep = Math.max(1, store.appSettings.canvasRotationStep);
+        if (event.shiftKey) rotation = Math.round(rotation / rotationStep) * rotationStep;
         store.updateNodesSilent({ [gesture.id]: { rotation: Math.round(rotation * 10) / 10 } });
         return;
       }
@@ -366,7 +384,7 @@ export default function DesignView() {
       if (target && (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable)) return;
       const store = useStudio.getState();
       if (store.ui.view !== 'design' || store.editingTextId) return;
-      if (store.ui.previewOpen || store.ui.buildOpen || store.ui.signingOpen || store.ui.globalSearchOpen || store.ui.projectCenterOpen || store.ui.extensionsOpen) return;
+      if (store.ui.previewOpen || store.ui.buildOpen || store.ui.signingOpen || store.ui.globalSearchOpen || store.ui.projectCenterOpen || store.ui.extensionsOpen || store.ui.settingsOpen) return;
       const mod = event.ctrlKey || event.metaKey;
       const key = event.key.toLowerCase();
       if (key === 'delete' || key === 'backspace') {
@@ -376,6 +394,11 @@ export default function DesignView() {
       if (key === 'escape') { store.clearSelection(); return; }
       if (mod && key === 'd') { event.preventDefault(); store.duplicateNodes(store.selectedIds); return; }
       if (mod && key === 'c') { event.preventDefault(); store.copySelection(); return; }
+      if (mod && key === 'x') {
+        event.preventDefault();
+        if (store.selectedIds.length) { store.copySelection(); store.deleteNodes(store.selectedIds); }
+        return;
+      }
       if (mod && key === 'v') { event.preventDefault(); store.pasteClipboard(); return; }
       if (mod && event.shiftKey && key === 'g') { event.preventDefault(); store.ungroupSelection(); return; }
       if (mod && key === 'g') { event.preventDefault(); store.groupSelection(); return; }
@@ -387,7 +410,8 @@ export default function DesignView() {
       }
       if (['arrowleft', 'arrowright', 'arrowup', 'arrowdown'].includes(key) && store.selectedIds.length) {
         event.preventDefault();
-        const step = event.shiftKey ? 10 : 1;
+        const arrowStep = Math.max(1, store.appSettings.canvasArrowStep);
+        const step = event.shiftKey ? arrowStep * 10 : arrowStep;
         const dx = key === 'arrowleft' ? -step : key === 'arrowright' ? step : 0;
         const dy = key === 'arrowup' ? -step : key === 'arrowdown' ? step : 0;
         const current = screenOf(store);
@@ -433,7 +457,7 @@ export default function DesignView() {
     gestureRef.current = {
       mode: 'move', clientX: event.clientX, clientY: event.clientY, zoom, primaryId: node.id,
       primaryStart: { x: node.props.x, y: node.props.y, w: node.props.width, h: node.props.height },
-      starts, others, grid: store.ui.snapEnabled ? 8 : 1, snap: store.ui.snapEnabled, moved: false,
+      starts, others, grid: store.ui.snapEnabled ? store.appSettings.canvasSnapGrid : 1, snap: store.ui.snapEnabled, moved: false,
     };
   }
 
@@ -447,7 +471,7 @@ export default function DesignView() {
     gestureRef.current = {
       mode: 'resize', clientX: event.clientX, clientY: event.clientY, zoom, corner, id: node.id,
       start: { x: node.props.x, y: node.props.y, w: node.props.width, h: node.props.height },
-      grid: 8, snap: store.ui.snapEnabled,
+      grid: Math.max(1, store.appSettings.canvasSnapGrid), snap: store.ui.snapEnabled,
     };
   }
 
@@ -501,6 +525,71 @@ export default function DesignView() {
     if (!['Button', 'Label', 'Text', 'Badge'].includes(node.kind)) return;
     select(node.id);
     useStudio.setState({ editingTextId: node.id });
+  }
+
+  /* --------------------------- Context menus (ПКМ) -------------------------- */
+  function openNodeMenu(event: React.MouseEvent<HTMLDivElement>, node: SceneNode) {
+    event.preventDefault();
+    event.stopPropagation();
+    const store = useStudio.getState();
+    if (!store.selectedIds.includes(node.id)) store.select(node.id);
+    const ids = store.selectedIds.includes(node.id) ? store.selectedIds : [node.id];
+    const current = screenOf(store);
+    const index = current.nodes.findIndex((item) => item.id === node.id);
+    const count = current.nodes.length;
+    const groupable = ids.length >= 2;
+    const entries: ContextMenuRequest['entries'] = [
+      { label: 'Копировать', icon: <Copy size={14} />, shortcut: 'Ctrl+C', onSelect: () => store.copySelection() },
+      { label: 'Вырезать', icon: <Scissors size={14} />, shortcut: 'Ctrl+X', onSelect: () => { store.copySelection(); store.deleteNodes(store.selectedIds); } },
+      { label: 'Вставить', icon: <ClipboardPaste size={14} />, shortcut: 'Ctrl+V', disabled: !hasNodesClipboard, onSelect: () => store.pasteClipboard() },
+      { label: 'Дублировать', icon: <Plus size={14} />, shortcut: 'Ctrl+D', onSelect: () => store.duplicateNodes(store.selectedIds) },
+      { label: 'Переименовать…', icon: <Pencil size={14} />, onSelect: () => {
+        const target = store.project.screens.flatMap((item) => item.nodes).find((item) => item.id === node.id);
+        if (!target) return;
+        const next = window.prompt('Переименовать компонент', target.name);
+        if (next && next.trim()) store.renameNode(target.id, next.trim().slice(0, 60));
+      } },
+      { separator: true },
+      { label: 'Копировать стиль', icon: <Copy size={14} />, onSelect: () => store.copyStyle() },
+      { label: 'Вставить стиль', icon: <ClipboardPaste size={14} />, disabled: !hasStyleClipboard, onSelect: () => store.pasteStyle() },
+      { separator: true },
+      { label: 'На передний план', icon: <ChevronsUp size={14} />, disabled: index >= count - 1, onSelect: () => store.moveLayer(node.id, 'top') },
+      { label: 'Выше на слой', icon: <ArrowUp size={14} />, disabled: index >= count - 1, onSelect: () => store.moveLayer(node.id, 'up') },
+      { label: 'Ниже на слой', icon: <ArrowDown size={14} />, disabled: index <= 0, onSelect: () => store.moveLayer(node.id, 'down') },
+      { label: 'На задний план', icon: <ChevronsDown size={14} />, disabled: index <= 0, onSelect: () => store.moveLayer(node.id, 'bottom') },
+      { separator: true },
+      {
+        label: node.props.visible === false ? 'Показать компонент' : 'Скрыть компонент',
+        icon: node.props.visible === false ? <Eye size={14} /> : <EyeOff size={14} />,
+        onSelect: () => store.updateNodeProps(node.id, { visible: node.props.visible === false }),
+      },
+      { label: 'Группировать', icon: <GroupIcon size={14} />, shortcut: 'Ctrl+G', disabled: !groupable, onSelect: () => store.groupSelection() },
+      { label: 'Разгруппировать', icon: <Ungroup size={14} />, shortcut: 'Ctrl+Shift+G', disabled: node.kind !== 'Group', onSelect: () => store.ungroupSelection() },
+      { separator: true },
+      { label: 'Удалить', icon: <Trash2 size={14} />, shortcut: 'Delete', danger: true, onSelect: () => store.deleteNodes(store.selectedIds.length ? store.selectedIds : [node.id]) },
+    ];
+    setMenu({ x: event.clientX, y: event.clientY, title: `${node.name} · ${node.kind}`, entries });
+  }
+
+  function openCanvasMenu(event: React.MouseEvent<HTMLDivElement>) {
+    if (event.target !== event.currentTarget) return;
+    event.preventDefault();
+    const store = useStudio.getState();
+    const entries: ContextMenuRequest['entries'] = [
+      { label: 'Вставить', icon: <ClipboardPaste size={14} />, shortcut: 'Ctrl+V', disabled: !hasNodesClipboard, onSelect: () => store.pasteClipboard() },
+      { label: 'Выделить всё', icon: <Frame size={14} />, shortcut: 'Ctrl+A', onSelect: () => store.selectMany(screenOf(store).nodes.map((item) => item.id)) },
+      { separator: true },
+      { label: 'Вписать в окно', icon: <Scan size={14} />, onSelect: fitToScreen },
+      { label: 'Масштаб 100%', icon: <Maximize size={14} />, disabled: ui.zoom === 100, onSelect: () => store.setUI({ zoom: 100 }) },
+      { separator: true },
+      { label: 'Сетка', checked: ui.showGrid, onSelect: () => store.setUI({ showGrid: !store.ui.showGrid }) },
+      { label: 'Линейки', checked: ui.showRulers, onSelect: () => store.setUI({ showRulers: !store.ui.showRulers }) },
+      { label: 'Привязки', checked: ui.snapEnabled, onSelect: () => store.setUI({ snapEnabled: !store.ui.snapEnabled }) },
+      { label: 'Контуры компонентов', checked: ui.showOutlines, onSelect: () => store.setUI({ showOutlines: !store.ui.showOutlines }) },
+      { separator: true },
+      { label: 'Настройки холста…', icon: <Settings2 size={14} />, onSelect: () => store.setUI({ settingsOpen: true }) },
+    ];
+    setMenu({ x: event.clientX, y: event.clientY, title: 'Холст', entries });
   }
 
   const topTicks = useMemo(() => Array.from({ length: Math.floor(size.width / 100) + 1 }, (_, index) => index * 100), [size.width]);
@@ -581,11 +670,12 @@ export default function DesignView() {
               background: fillToCss(screen.background, '#0f111b'),
             }}
             onPointerDown={(event) => { if (event.target === event.currentTarget) clearSelection(); }}
+            onContextMenu={openCanvasMenu}
             onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; if (!dragOver) setDragOver(true); }}
             onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragOver(false); }}
             onDrop={onDrop}
           >
-            {ui.showGrid ? <div className="canvas-grid" style={{ backgroundSize: '32px 32px' }} /> : null}
+            {ui.showGrid ? <div className="canvas-grid" style={{ backgroundSize: `${appSettings.canvasGridSize}px ${appSettings.canvasGridSize}px` }} /> : null}
             {screen.nodes.map((node, index) => {
               const selected = selectedSet.has(node.id);
               const isPrimary = primary?.id === node.id;
@@ -610,6 +700,7 @@ export default function DesignView() {
                   style={style}
                   data-node-id={node.id}
                   onPointerDown={(event) => startMove(event, node)}
+                  onContextMenu={(event) => openNodeMenu(event, node)}
                   onDoubleClick={(event) => { event.stopPropagation(); startInlineEdit(node); }}
                 >
                   <div className="canvas-node-inner" style={{ pointerEvents: 'none', width: '100%', height: '100%' }}>
@@ -644,7 +735,7 @@ export default function DesignView() {
                       <button
                         type="button"
                         className="rotate-handle"
-                        title="Повернуть (Shift — шаг 15°)"
+                        title={`Повернуть (Shift — шаг ${appSettings.canvasRotationStep}°)`}
                         aria-label="Повернуть компонент"
                         onPointerDown={(event) => startRotate(event, node)}
                       >
@@ -674,9 +765,10 @@ export default function DesignView() {
 
       <div className="design-footer">
         <span><Maximize size={12} /> {screen.name} · {size.width}×{size.height} · масштаб {ui.zoom}%</span>
-        <span>Shift — точное перемещение без привязок · двойной клик — редактировать текст · колесо мыши с Ctrl — масштаб</span>
+        <span>Shift — точное перемещение без привязок · двойной клик — редактировать текст · ПКМ — контекстное меню · колесо мыши с Ctrl — масштаб</span>
         <span>{screen.nodes.length} компонент(ов){selectedIds.length > 1 ? ` · выбрано ${selectedIds.length}` : ''}</span>
       </div>
+      {menu ? <ContextMenu request={menu} onClose={() => setMenu(null)} /> : null}
     </div>
   );
 }

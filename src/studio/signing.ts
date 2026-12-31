@@ -18,6 +18,10 @@ export interface SigningProfile {
   appleTeamId?: string;
   androidKeystore?: string;
   androidKeyAlias?: string;
+  /** Android key generated once and reused for every release (same identity forever). */
+  permanent?: boolean;
+  /** SHA-256 fingerprint of the permanent Android key, shown to the user. */
+  androidFingerprint?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -26,6 +30,16 @@ export interface SigningSecrets {
   applePassword?: string;
   androidKeystorePassword?: string;
   androidKeyPassword?: string;
+}
+
+/** Reply of the Rust commands that create/load the permanent Android key. */
+export interface PermanentAndroidKey {
+  keystore: string;
+  alias: string;
+  password: string;
+  fingerprint: string;
+  created: boolean;
+  createdAt: number;
 }
 
 export interface SigningPayload {
@@ -53,6 +67,28 @@ export const PLATFORM_SIGNING_LABELS: Record<SigningPlatform, string> = {
   android: 'Android',
 };
 
+/** macOS and iOS are postponed until 2032; Android, Windows and Linux (no signing UI) are active. */
+export const POSTPONED_PLATFORMS: readonly SigningPlatform[] = ['macos', 'ios'];
+export const PLATFORM_POSTPONED_YEAR = 2032;
+
+export function isPlatformPostponed(platform: SigningPlatform): boolean {
+  return POSTPONED_PLATFORMS.includes(platform);
+}
+
+export function platformPostponedMessage(platform: string): string {
+  const label = PLATFORM_SIGNING_LABELS[platform as SigningPlatform] ?? platform;
+  return `Платформа ${label} отложена до ${PLATFORM_POSTPONED_YEAR} года и пока недоступна для сборки и подписи. Активные направления: Android, Windows и Linux.`;
+}
+
+/** A permanent profile keeps the same Android key forever; fields are managed by the stored key. */
+export function isPermanentProfile(profile: SigningProfile): boolean {
+  return profile.permanent === true && profile.platform === 'android';
+}
+
+export function hasPermanentKey(profile: SigningProfile): boolean {
+  return Boolean(isPermanentProfile(profile) && profile.androidKeystore?.trim() && profile.androidKeyAlias?.trim() && profile.androidFingerprint?.trim());
+}
+
 function isPlatform(value: unknown): value is SigningPlatform {
   return value === 'windows' || value === 'macos' || value === 'ios' || value === 'android';
 }
@@ -78,6 +114,8 @@ function sanitizeProfile(raw: unknown): SigningProfile | null {
     appleTeamId: cleanString(input.appleTeamId, 32),
     androidKeystore: cleanString(input.androidKeystore, 500),
     androidKeyAlias: cleanString(input.androidKeyAlias, 120),
+    ...(input.permanent === true && input.platform === 'android' ? { permanent: true } : {}),
+    androidFingerprint: cleanString(input.androidFingerprint, 200),
     createdAt: typeof input.createdAt === 'string' ? input.createdAt : now,
     updatedAt: typeof input.updatedAt === 'string' ? input.updatedAt : now,
   };
@@ -139,6 +177,21 @@ export function createSigningProfile(platform: SigningPlatform): SigningProfile 
   };
 }
 
+/** A profile for a key generated once by Tauri Studio and reused for all future Android releases. */
+export function createPermanentSigningProfile(alias = 'tauri-studio-release'): SigningProfile {
+  const now = new Date().toISOString();
+  const cleanAlias = alias.replace(/[^A-Za-z0-9._-]/g, '').slice(0, 64) || 'tauri-studio-release';
+  return {
+    id: `sign-perm-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    name: 'Android — постоянный ключ',
+    platform: 'android',
+    permanent: true,
+    androidKeyAlias: cleanAlias,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
 /** Problems that prevent a profile from producing a signing payload. */
 export function profileIssues(profile: SigningProfile): string[] {
   const issues: string[] = [];
@@ -151,10 +204,12 @@ export function profileIssues(profile: SigningProfile): string[] {
   if (profile.platform === 'macos' || profile.platform === 'ios') {
     if (!profile.macosIdentity?.trim()) issues.push('Укажите identity сертификата (Developer ID Application или Apple Distribution).');
     if (profile.appleTeamId && !/^[A-Z0-9]{10}$/.test(profile.appleTeamId.trim())) issues.push('Apple Team ID состоит из 10 латинских букв и цифр.');
+    issues.push(platformPostponedMessage(profile.platform));
   }
   if (profile.platform === 'android') {
-    if (!profile.androidKeystore?.trim()) issues.push('Укажите путь к вашему keystore (.jks / .keystore).');
+    if (!profile.androidKeystore?.trim()) issues.push(isPermanentProfile(profile) ? 'Постоянный ключ ещё не создан или не загружен.' : 'Укажите путь к вашему keystore (.jks / .keystore).');
     if (!profile.androidKeyAlias?.trim()) issues.push('Укажите alias ключа в keystore.');
+    if (isPermanentProfile(profile) && !profile.androidFingerprint?.trim()) issues.push('Нет отпечатка SHA-256 постоянного ключа — создайте или загрузите ключ.');
   }
   return issues;
 }
@@ -213,6 +268,13 @@ export function profileChecklist(profile: SigningProfile): { label: string; ok: 
       { label: 'Signing identity', ok: Boolean(profile.macosIdentity?.trim()), hint: 'Например: Developer ID Application: Company (TEAMID) или Apple Distribution: Company (TEAMID).' },
       { label: 'Apple Team ID', ok: Boolean(profile.appleTeamId?.trim()), hint: '10-символьный идентификатор команды Apple Developer.' },
       { label: 'Apple ID и app-specific password', ok: Boolean(profile.appleId?.trim() && secretStore.get(profile.id)?.applePassword), hint: 'Нужны для notarization (macOS) и автоматической подписи через Apple ID. Пароль хранится только в памяти.' },
+    ];
+  }
+  if (isPermanentProfile(profile)) {
+    return [
+      { label: 'Постоянный ключ создан', ok: Boolean(profile.androidKeystore?.trim() && profile.androidKeyAlias?.trim()), hint: 'Keystore создаётся один раз в папке данных Tauri Studio и переиспользуется во всех релизах.' },
+      { label: 'Отпечаток SHA-256', ok: Boolean(profile.androidFingerprint?.trim()), hint: 'Сохраните отпечаток: по нему Google Play подтверждает, что обновления подписаны тем же ключом.' },
+      { label: 'Пароль в локальном хранилище', ok: Boolean(secretStore.get(profile.id)?.androidKeystorePassword), hint: 'Пароль постоянного ключа хранится в папке данных приложения (файл secrets.json с правами 0600), а не в проекте.' },
     ];
   }
   return [

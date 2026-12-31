@@ -34,6 +34,8 @@ export function PreviewStage({
   onRuntimeEvent?: (message: string) => void;
 }) {
   const project = useStudio((state) => state.project);
+  const previewMaxScale = useStudio((state) => state.appSettings.previewMaxScale);
+  const previewScaleBadge = useStudio((state) => state.appSettings.previewScaleBadge);
   const target = device ?? project.target;
   const { width, height } = deviceSize(project, target);
   const hostRef = useRef<HTMLDivElement>(null);
@@ -47,9 +49,10 @@ export function PreviewStage({
     const padY = parseFloat(styles.paddingTop) + parseFloat(styles.paddingBottom);
     const availableW = Math.max(120, host.clientWidth - padX);
     const availableH = host.clientHeight > 160 ? host.clientHeight - padY : Number.POSITIVE_INFINITY;
-    const next = Math.min(availableW / width, availableH / height, 1);
+    const maxScale = Math.max(0.5, previewMaxScale / 100);
+    const next = Math.min(availableW / width, availableH / height, maxScale);
     setScale(Math.max(0.2, Math.round(next * 1000) / 1000));
-  }, [height, width]);
+  }, [height, previewMaxScale, width]);
 
   useEffect(() => {
     measure();
@@ -77,7 +80,7 @@ export function PreviewStage({
           <GeneratedApp key={`${runKey}-${target}-${project.id}`} project={project} device={target} onRuntimeEvent={onRuntimeEvent} />
         </div>
       </div>
-      <span className="preview-scale-badge">{Math.round(scale * 100)}% · {width} × {height}</span>
+      {previewScaleBadge ? <span className="preview-scale-badge">{Math.round(scale * 100)}% · {width} × {height}</span> : null}
     </div>
   );
 }
@@ -90,11 +93,14 @@ export default function PreviewModal() {
   const targetSize = useStudio((state) => (state.project.target === 'mobile' ? state.project.settings.mobile : state.project.settings.desktop));
   const setUI = useStudio((state) => state.setUI);
   const log = useStudio((state) => state.log);
+  const appSettings = useStudio((state) => state.appSettings);
   const [runKey, setRunKey] = useState(0);
-  const [device, setDevice] = useState<DeviceTarget>(previewDevice ?? projectTarget);
+  const preferredDevice: DeviceTarget = appSettings.previewDefaultDevice === 'project' ? projectTarget : appSettings.previewDefaultDevice === 'mobile' ? 'mobile' : 'desktop';
+  const [device, setDevice] = useState<DeviceTarget>(previewDevice ?? preferredDevice);
   const [runtimeLog, setRuntimeLog] = useState<RuntimeLogItem[]>([]);
-  const [logOpen, setLogOpen] = useState(true);
+  const [logOpen, setLogOpen] = useState(appSettings.previewLogOpen);
   const counter = useRef(0);
+  const logLimit = Math.max(20, appSettings.previewLogLimit);
 
   useEffect(() => {
     setRuntimeLog([]);
@@ -107,14 +113,15 @@ export default function PreviewModal() {
       time: new Date().toLocaleTimeString('ru-RU'),
       message,
     };
-    setRuntimeLog((current) => [...current.slice(-199), item]);
-    log('info', `Предпросмотр: ${message}`);
-  }, [log]);
+    setRuntimeLog((current) => [...current.slice(-(logLimit - 1)), item]);
+    if (appSettings.previewLogToConsole) log('info', `Предпросмотр: ${message}`);
+  }, [appSettings.previewLogToConsole, log, logLimit]);
 
   const close = () => setUI({ previewOpen: false });
 
   function restart() {
     setRunKey((value) => value + 1);
+    if (appSettings.previewClearLogOnRestart) setRuntimeLog([]);
     log('info', 'Предпросмотр перезапущен: состояние экранов и переменных сброшено к начальному.');
   }
 

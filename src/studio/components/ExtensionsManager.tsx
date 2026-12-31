@@ -40,6 +40,17 @@ export default function ExtensionsManager() {
   const installExtension = useStudio((state) => state.installExtension);
   const uninstallExtension = useStudio((state) => state.uninstallExtension);
   const log = useStudio((state) => state.log);
+  const appSettings = useStudio((state) => state.appSettings);
+
+  const validateOptions = useMemo(() => ({
+    checkVersion: appSettings.extCheckVersion,
+    checkDependencies: appSettings.extCheckDependencies,
+    checkConflicts: appSettings.extCheckConflicts,
+    checkDangerousKeys: appSettings.extCheckDangerousKeys,
+    checkChecksum: appSettings.extCheckChecksum,
+    maxManifestKb: appSettings.extMaxManifestKb,
+    maxComponents: appSettings.extMaxComponents,
+  }), [appSettings.extCheckVersion, appSettings.extCheckDependencies, appSettings.extCheckConflicts, appSettings.extCheckDangerousKeys, appSettings.extCheckChecksum, appSettings.extMaxManifestKb, appSettings.extMaxComponents]);
 
   const installed = project.extensions;
   const [catalog, setCatalog] = useState<ExtensionPackage[]>(() => BUNDLED_EXTENSION_CATALOG);
@@ -69,7 +80,7 @@ export default function ExtensionsManager() {
 
   async function install(pkg: ExtensionPackage) {
     setErrors((previous) => ({ ...previous, [pkg.id]: '' }));
-    const result = await installExtensionPackage(packageToInstalledShape(pkg), installed);
+    const result = await installExtensionPackage(packageToInstalledShape(pkg), installed, validateOptions);
     if (!result.ok) {
       setErrors((previous) => ({ ...previous, [pkg.id]: result.error }));
       log('error', `Расширение «${pkg.name}» не установлено: ${result.error}`);
@@ -77,7 +88,7 @@ export default function ExtensionsManager() {
     }
     const existing = installed.some((extension) => extension.id === result.extension.id);
     installExtension(result.extension);
-    log('info', `${existing ? 'Обновлено' : 'Установлено'} расширение «${pkg.name}» ${pkg.version}. Контрольная сумма SHA-256: ${result.extension.checksum.slice(0, 16)}…`);
+    log('info', `${existing ? 'Обновлено' : 'Установлено'} расширение «${pkg.name}» ${pkg.version}. ${result.extension.checksum ? `Контрольная сумма SHA-256: ${result.extension.checksum.slice(0, 16)}…` : 'Контрольная сумма не считалась (отключено в настройках).'}`);
     if (upload?.package?.id === pkg.id) setUpload({ ...upload, installed: true, checksum: result.extension.checksum, installing: false });
   }
 
@@ -95,21 +106,22 @@ export default function ExtensionsManager() {
   async function onFileSelected(file: File | undefined) {
     if (!file) return;
     setErrors({});
-    if (file.size > 200_000) {
-      setUpload({ fileName: file.name, error: 'Файл больше 200 КБ — манифест расширения должен быть компактным JSON.' });
+    if (file.size > validateOptions.maxManifestKb * 1024) {
+      setUpload({ fileName: file.name, error: `Файл больше ${validateOptions.maxManifestKb} КБ — манифест расширения должен быть компактным JSON.` });
       return;
     }
     try {
       const text = await file.text();
       const parsed = JSON.parse(text) as unknown;
-      const validated = validateExtensionManifest(parsed);
+      const validated = validateExtensionManifest(parsed, validateOptions);
       if (!validated.ok) {
         setUpload({ fileName: file.name, error: validated.error });
         log('error', `Манифест «${file.name}» отклонён: ${validated.error}`);
         return;
       }
-      const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
-      const checksum = Array.from(new Uint8Array(bytes)).map((byte) => byte.toString(16).padStart(2, '0')).join('');
+      const checksum = validateOptions.checkChecksum
+        ? Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))).map((byte) => byte.toString(16).padStart(2, '0')).join('')
+        : undefined;
       setUpload({ fileName: file.name, package: validated.package, checksum });
       log('info', `Манифест «${file.name}» прошёл проверку: ${validated.package.name} ${validated.package.version}, компонентов: ${validated.package.components.length}.`);
     } catch (cause) {
@@ -208,7 +220,7 @@ export default function ExtensionsManager() {
                 {upload.error ? <small>{upload.error}</small> : null}
                 {upload.package ? (
                   <small>
-                    {upload.package.name} {upload.package.version} · {upload.package.author} · компонентов: {upload.package.components.length} · SHA-256 файла: <code>{upload.checksum?.slice(0, 24)}…</code>
+                    {upload.package.name} {upload.package.version} · {upload.package.author} · компонентов: {upload.package.components.length} · {upload.checksum ? <>SHA-256 файла: <code>{upload.checksum.slice(0, 24)}…</code></> : 'SHA-256 не считалась (отключено в настройках)'}
                   </small>
                 ) : null}
               </div>
@@ -228,7 +240,8 @@ export default function ExtensionsManager() {
           </div>
           <div className="extensions-list">
             {allPackages.map((pkg) => {
-              const state = extensionDependencyState(pkg, installed);
+              const rawState = extensionDependencyState(pkg, installed);
+              const state = (!validateOptions.checkDependencies && !validateOptions.checkVersion) ? { ready: true, missing: [] } : rawState;
               const installedExt = installed.find((extension) => extension.id === pkg.id) ?? null;
               const isInstalled = Boolean(installedExt);
               const needsUpdate = isInstalled && installedExt!.version !== pkg.version;
@@ -275,7 +288,7 @@ export default function ExtensionsManager() {
                   </ul>
                   {!state.ready && !isInstalled ? <p className="extension-warn"><AlertTriangle size={13} /> {state.reason}</p> : null}
                   {isInstalled ? (
-                    <p className="extension-checksum"><ShieldCheck size={13} /> Контрольная сумма установленного манифеста (SHA-256): <code>{installedExt!.checksum}</code></p>
+                    <p className="extension-checksum"><ShieldCheck size={13} /> Контрольная сумма установленного манифеста (SHA-256): <code>{installedExt!.checksum || 'не считалась (отключено в настройках)'}</code></p>
                   ) : null}
                   {conflict ? <p className="extension-warn"><AlertTriangle size={13} /> {conflict}</p> : null}
                 </article>

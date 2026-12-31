@@ -13,7 +13,7 @@
   overflow: hidden;
   background: var(--bg);
   color: var(--text);
-  font: 400 13px/1.45 var(--font);
+  font: 400 var(--ui-font-size)/1.45 var(--font);
 }
 
 /* ---------- Верхняя панель ---------- */
@@ -22,10 +22,10 @@
   z-index: 60;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   flex: none;
   height: var(--topbar-h);
-  padding: 0 12px;
+  padding: 0 14px;
   border-bottom: 1px solid var(--border);
   background: var(--topbar-bg);
 }
@@ -329,10 +329,10 @@
 .view-bar {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   flex: none;
   height: var(--viewbar-h);
-  padding: 0 10px;
+  padding: 0 12px;
   border-bottom: 1px solid var(--border);
   background: var(--panel);
 }
@@ -639,8 +639,8 @@ body.is-resizing * {
   justify-content: space-between;
   gap: 10px;
   flex: none;
-  height: 27px;
-  padding: 0 8px;
+  height: 28px;
+  padding: 0 10px;
   border-top: 1px solid var(--border);
   background: var(--panel);
   color: var(--text-3);

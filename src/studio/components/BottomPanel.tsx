@@ -27,6 +27,20 @@ export default function BottomPanel() {
   const bottomTab = useStudio((state) => state.ui.bottomTab);
   const setUI = useStudio((state) => state.setUI);
   const clearLogs = useStudio((state) => state.clearLogs);
+  const appSettings = useStudio((state) => state.appSettings);
+
+  const visibleLogs = useMemo(() => logs.filter((entry) => {
+    if (entry.level === 'info') return appSettings.logShowInfo;
+    if (entry.level === 'success') return appSettings.logShowSuccess;
+    if (entry.level === 'warn') return appSettings.logShowWarnings;
+    return appSettings.logShowErrors;
+  }), [logs, appSettings.logShowInfo, appSettings.logShowSuccess, appSettings.logShowWarnings, appSettings.logShowErrors]);
+
+  const formatTime = (time: string) => {
+    if (appSettings.logTimeFormat === 'none') return '';
+    if (appSettings.logTimeFormat === 'short') return time.slice(0, 5);
+    return time;
+  };
 
   const counts = useMemo(() => {
     let errors = 0;
@@ -126,11 +140,13 @@ export default function BottomPanel() {
         {bottomTab === 'console' ? (
           logs.length === 0 ? (
             <div className="bottom-empty"><Terminal size={18} /><span>Консоль пуста. Здесь появляются сообщения редактора, предпросмотра и менеджера сборки.</span></div>
+          ) : visibleLogs.length === 0 ? (
+            <div className="bottom-empty"><Terminal size={18} /><span>Все записи скрыты фильтрами уровней в настройках («Логи и консоль»). Записей в журнале: {logs.length}.</span></div>
           ) : (
             <ul className="console-list">
-              {logs.map((entry) => (
+              {visibleLogs.map((entry) => (
                 <li key={entry.id} className={`console-row level-${entry.level}`}>
-                  <time>{entry.time}</time>
+                  {appSettings.logTimeFormat !== 'none' ? <time>{formatTime(entry.time)}</time> : null}
                   <span className="console-level">{LEVEL_META[entry.level].icon}{LEVEL_META[entry.level].label}</span>
                   <span className="console-message">{entry.message}</span>
                 </li>

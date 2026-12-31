@@ -25,7 +25,7 @@ import {
 } from 'lucide-react';
 import { diagnoseProject } from '../diagnostics';
 import { generateAppFiles, generateProjectJson } from '../generator';
-import { loadActiveSigning, loadSigningProfiles, profileIssues, buildSigningPayload, PLATFORM_SIGNING_LABELS, type SigningPlatform, type SigningProfile, type SigningPayload } from '../signing';
+import { loadActiveSigning, loadSigningProfiles, profileIssues, buildSigningPayload, saveSigningProfiles, setProfileSecrets, isPermanentProfile, platformPostponedMessage, PLATFORM_SIGNING_LABELS, type PermanentAndroidKey, type SigningPlatform, type SigningProfile, type SigningPayload } from '../signing';
 import { sha256Hex } from '../persistence';
 import { useStudio } from '../store';
 import { Badge, Modal } from './ui';
@@ -90,12 +90,15 @@ const TARGETS: {
   label: string;
   icon: React.ReactNode;
   hostNote: string;
+  /** Only Android, Windows and Linux are active; macOS and iOS are postponed until 2032. */
+  active: boolean;
   formats: { value: string; label: string; hint: string }[];
 }[] = [
   {
     id: 'windows',
     label: 'Windows',
     icon: <Monitor size={15} />,
+    active: true,
     hostNote: 'Сборка MSI/NSIS выполняется только на Windows с установленным Rust MSVC toolchain и WiX/NSIS (Tauri CLI скачивает их сам).',
     formats: [
       { value: 'msi', label: 'MSI', hint: 'Установочный пакет Windows Installer' },
@@ -106,7 +109,8 @@ const TARGETS: {
     id: 'macos',
     label: 'macOS',
     icon: <Apple size={15} />,
-    hostNote: 'Сборка APP/DMG/PKG выполняется только на macOS с Xcode Command Line Tools.',
+    active: false,
+    hostNote: 'Отложена до 2032 года. Сборка macOS временно недоступна; активные направления: Android, Windows и Linux.',
     formats: [
       { value: 'app', label: 'APP', hint: 'Скомпилированное приложение .app' },
       { value: 'dmg', label: 'DMG', hint: 'Образ диска для распространения' },
@@ -117,6 +121,7 @@ const TARGETS: {
     id: 'linux',
     label: 'Linux',
     icon: <Terminal size={15} />,
+    active: true,
     hostNote: 'DEB/RPM/AppImage собираются на Linux; для AppImage и RPM нужны соответствующие системные утилиты (linuxdeploy, rpmbuild).',
     formats: [
       { value: 'deb', label: 'DEB', hint: 'Пакет Debian/Ubuntu' },
@@ -128,6 +133,7 @@ const TARGETS: {
     id: 'android',
     label: 'Android',
     icon: <Smartphone size={15} />,
+    active: true,
     hostNote: 'APK/AAB собираются на любой ОС при установленных Android SDK, NDK, JDK и Rust-таргетах Android.',
     formats: [
       { value: 'apk', label: 'APK', hint: 'Пакет для установки и тестирования' },
@@ -138,7 +144,8 @@ const TARGETS: {
     id: 'ios',
     label: 'iOS',
     icon: <Smartphone size={15} />,
-    hostNote: 'iOS собирается только на macOS с Xcode. Tauri Studio не имитирует IPA: если Xcode не экспортировал .ipa, он честно сообщит об этом и даст инструкцию.',
+    active: false,
+    hostNote: 'Отложена до 2032 года. Сборка iOS временно недоступна; активные направления: Android, Windows и Linux.',
     formats: [{ value: 'ipa', label: 'IPA', hint: 'Архив приложения для iOS' }],
   },
 ];
@@ -175,7 +182,7 @@ function formatDuration(ms: number): string {
   return minutes ? `${minutes} мин ${seconds} с` : `${seconds} с`;
 }
 
-function sanitizeHistory(raw: unknown): HistoryEntry[] {
+function sanitizeHistory(raw: unknown, historyLimit = HISTORY_LIMIT, logLimit = LOG_LIMIT): HistoryEntry[] {
   if (!Array.isArray(raw)) return [];
   const entries: HistoryEntry[] = [];
   for (const item of raw) {
@@ -203,24 +210,24 @@ function sanitizeHistory(raw: unknown): HistoryEntry[] {
         : [],
       notes: Array.isArray(value.notes) ? value.notes.map(String).slice(0, 12) : [],
       projectDir: typeof value.projectDir === 'string' ? value.projectDir : '',
-      log: typeof value.log === 'string' ? value.log.slice(-LOG_LIMIT) : '',
+      log: typeof value.log === 'string' ? value.log.slice(-logLimit) : '',
     });
   }
-  return entries.slice(0, HISTORY_LIMIT);
+  return entries.slice(0, historyLimit);
 }
 
-function loadHistory(): HistoryEntry[] {
+function loadHistory(historyLimit = HISTORY_LIMIT, logLimit = LOG_LIMIT): HistoryEntry[] {
   try {
     const raw = localStorage.getItem(HISTORY_KEY);
-    return raw ? sanitizeHistory(JSON.parse(raw)) : [];
+    return raw ? sanitizeHistory(JSON.parse(raw), historyLimit, logLimit) : [];
   } catch {
     return [];
   }
 }
 
-function saveHistory(entries: HistoryEntry[]): void {
+function saveHistory(entries: HistoryEntry[], historyLimit = HISTORY_LIMIT): void {
   try {
-    localStorage.setItem(HISTORY_KEY, JSON.stringify(entries.slice(0, HISTORY_LIMIT)));
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(entries.slice(0, historyLimit)));
   } catch {
     // History is a convenience; build results remain visible in the dialog and log.
   }
@@ -236,12 +243,15 @@ export default function BuildManager() {
   const setUI = useStudio((state) => state.setUI);
   const log = useStudio((state) => state.log);
   const signingOpen = useStudio((state) => state.ui.signingOpen);
+  const appSettings = useStudio((state) => state.appSettings);
+  const historyLimit = appSettings.buildHistoryLimit;
+  const buildLogLimit = appSettings.buildLogLimit;
 
   const initialTarget: BuildTarget = project.target === 'mobile' ? 'android' : 'windows';
   const [target, setTarget] = useState<BuildTarget>(initialTarget);
   const [format, setFormat] = useState<string>(TARGETS.find((item) => item.id === initialTarget)!.formats[0].value);
-  const [debug, setDebug] = useState(false);
-  const [clean, setClean] = useState(false);
+  const [debug, setDebug] = useState(appSettings.buildDebugByDefault);
+  const [clean, setClean] = useState(appSettings.buildCleanByDefault);
   const [env, setEnv] = useState<EnvReport | null>(null);
   const [checkingEnv, setCheckingEnv] = useState(false);
   const [building, setBuilding] = useState(false);
@@ -249,7 +259,7 @@ export default function BuildManager() {
   const [error, setError] = useState<string | null>(null);
   const [logText, setLogText] = useState('');
   const [digest, setDigest] = useState<string | null>(null);
-  const [history, setHistory] = useState<HistoryEntry[]>(() => loadHistory());
+  const [history, setHistory] = useState<HistoryEntry[]>(() => loadHistory(historyLimit, buildLogLimit));
   const [selectedHistoryId, setSelectedHistoryId] = useState<string | null>(null);
   const [logOpen, setLogOpen] = useState(true);
   const [profilesVersion, setProfilesVersion] = useState(0);
@@ -284,8 +294,13 @@ export default function BuildManager() {
 
   function chooseTarget(next: BuildTarget) {
     if (building) return;
+    const candidate = TARGETS.find((item) => item.id === next)!;
+    if (!candidate.active) {
+      log('warn', platformPostponedMessage(next));
+      return;
+    }
     setTarget(next);
-    const nextInfo = TARGETS.find((item) => item.id === next)!;
+    const nextInfo = candidate;
     setFormat(nextInfo.formats[0].value);
     setError(null);
     setResult(null);
@@ -296,6 +311,10 @@ export default function BuildManager() {
 
   async function checkEnvironment() {
     if (checkingEnv || building) return;
+    if (!targetInfo.active) {
+      setError(platformPostponedMessage(target));
+      return;
+    }
     setCheckingEnv(true);
     setError(null);
     setLogText(`Проверка окружения для цели ${TARGET_LABELS[target]}…`);
@@ -334,6 +353,10 @@ export default function BuildManager() {
     if (building) return;
     setError(null);
     setDigest(null);
+    if (!targetInfo.active) {
+      setError(platformPostponedMessage(target));
+      return;
+    }
     if (errorCount > 0) {
       setError('Сборка не запущена: в проекте есть ошибки. Исправьте их (вкладка «Проблемы») и повторите.');
       return;
@@ -359,7 +382,37 @@ export default function BuildManager() {
     const startedAt = Date.now();
     setLogText(`Tauri Studio 0.1.0 · подготовка сборки ${TARGET_LABELS[target]} (${formatInfo.label}, ${debug ? 'debug' : 'release'})…\nПроект «${project.name}» ${project.settings.appVersion} · ${project.settings.identifier}${activeProfile ? `\nПрофиль подписи: ${activeProfile.name}` : '\nПрофиль подписи не выбран — сборка без пользовательской подписи.'}${signingWarnings}\n`);
     try {
-      const signing: SigningPayload | null = activeProfile ? buildSigningPayload(activeProfile) : null;
+      let signing: SigningPayload | null = activeProfile ? buildSigningPayload(activeProfile) : null;
+      if (activeProfile && isPermanentProfile(activeProfile) && !appSettings.signAutoLoadPermanent) {
+        setError('Автозагрузка постоянного ключа отключена в настройках (раздел «Подпись»). Включите её, чтобы сборка Android автоматически подписывалась сохранённым ключом, или выберите обычный профиль.');
+        setLogText(`Сборка ${TARGET_LABELS[target]} не запущена: постоянный профиль «${activeProfile.name}» требует автозагрузки ключа, а она отключена в настройках.`);
+        log('warn', 'Постоянный ключ Android не загружен: автозагрузка отключена в настройках.');
+        return;
+      }
+      // Permanent Android profile: the same stored keystore is injected into every build.
+      if (activeProfile && isPermanentProfile(activeProfile) && appSettings.signAutoLoadPermanent) {
+        const stored = await invoke<PermanentAndroidKey | null>('load_permanent_android_key', { profileId: activeProfile.id });
+        if (!stored) {
+          setError('Постоянный ключ ещё не создан. Откройте «Менеджер подписей» → «Создать постоянный ключ», после этого сборка Android будет автоматически подписываться одним и тем же ключом.');
+          setLogText(`Сборка ${TARGET_LABELS[target]} не запущена: для постоянного профиля «${activeProfile.name}» нет сохранённого ключа.`);
+          log('error', 'Постоянный ключ Android не найден: создайте его в менеджере подписей.');
+          return;
+        }
+        signing = {
+          androidKeystore: stored.keystore,
+          androidKeystorePassword: stored.password,
+          androidKeyAlias: stored.alias,
+          androidKeyPassword: stored.password,
+        };
+        setProfileSecrets(activeProfile.id, { androidKeystorePassword: stored.password, androidKeyPassword: stored.password });
+        const synced = loadSigningProfiles().map((profile) => profile.id === activeProfile.id
+          ? { ...profile, androidKeystore: stored.keystore, androidKeyAlias: stored.alias, androidFingerprint: stored.fingerprint }
+          : profile);
+        saveSigningProfiles(synced);
+        setProfilesVersion((value) => value + 1);
+        setLogText((text) => `${text}Постоянный ключ загружен: ${stored.keystore} (alias «${stored.alias}», SHA-256 ${stored.fingerprint || '—'}).
+`);
+      }
       const files = generateAppFiles(project, isMobileTarget ? 'mobile' : 'desktop');
       const response = await invoke<BuildResult>('run_platform_build', {
         request: {
@@ -392,11 +445,11 @@ export default function BuildManager() {
         artifacts: response.artifacts.map((artifact) => ({ name: artifact.name, relative: artifact.relative, sizeLabel: artifact.isDirectory ? 'папка' : formatBytes(artifact.sizeBytes) })),
         notes: response.notes.slice(0, 12),
         projectDir: response.projectDir,
-        log: (response.log ?? '').slice(-LOG_LIMIT),
+        log: (response.log ?? '').slice(-buildLogLimit),
       };
       setHistory((previous) => {
-        const next = [entry, ...previous].slice(0, HISTORY_LIMIT);
-        saveHistory(next);
+        const next = [entry, ...previous].slice(0, historyLimit);
+        saveHistory(next, historyLimit);
         return next;
       });
       log(response.success ? 'success' : 'error', `Сборка ${TARGET_LABELS[target]} (${formatInfo.label}) ${response.success ? 'завершена успешно' : `завершилась с ошибкой (код ${response.exitCode ?? '—'})`} за ${formatDuration(entry.durationMs)}; артефактов: ${response.artifacts.length}.`);
@@ -440,17 +493,26 @@ export default function BuildManager() {
   }
 
   function clearHistory() {
-    if (!window.confirm('Очистить историю сборок в этом рабочем пространстве? Файлы на диске не удаляются.')) return;
+    if (appSettings.buildConfirmClearHistory && !window.confirm('Очистить историю сборок в этом рабочем пространстве? Файлы на диске не удаляются.')) return;
     setHistory([]);
-    saveHistory([]);
+    saveHistory([], historyLimit);
     setSelectedHistoryId(null);
     log('info', 'История сборок очищена.');
   }
 
-  // Auto-scroll the log to the bottom while building.
+  // Auto-scroll the log to the bottom while building (can be disabled in settings).
   useEffect(() => {
-    if (building && logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
-  }, [logText, building]);
+    if (building && appSettings.buildLogAutoScroll && logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
+  }, [logText, building, appSettings.buildLogAutoScroll]);
+
+  // Automatic environment check when the manager opens (desktop shell only).
+  const autoCheckedRef = useRef(false);
+  useEffect(() => {
+    if (autoCheckedRef.current || !appSettings.buildAutoEnvCheck || !isTauri()) return;
+    autoCheckedRef.current = true;
+    void checkEnvironment();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const close = () => setUI({ buildOpen: false });
   const openSigning = () => setUI({ signingOpen: true });
@@ -483,18 +545,19 @@ export default function BuildManager() {
             <h4>1 · Целевая платформа</h4>
             <div className="build-targets" role="group" aria-label="Целевая платформа">
               {TARGETS.map((item) => {
-                const compatible = env ? targetHostCompatible(env.host, item.id) : null;
+                const compatible = env && item.active ? targetHostCompatible(env.host, item.id) : null;
                 return (
                   <button
                     key={item.id}
                     type="button"
-                    className={`build-target ${target === item.id ? 'is-active' : ''}`}
+                    className={`build-target ${target === item.id ? 'is-active' : ''} ${item.active ? '' : 'is-postponed'}`}
                     onClick={() => chooseTarget(item.id)}
-                    disabled={building}
+                    disabled={building || !item.active}
                     title={item.hostNote}
                   >
                     {item.icon}
                     <span>{item.label}</span>
+                    {!item.active ? <small className="build-target-postponed">до 2032</small> : null}
                     {compatible === false ? <small className="build-target-warn">не на этом хосте</small> : null}
                     {compatible === true ? <small className="build-target-ok">этот хост</small> : null}
                   </button>
@@ -502,6 +565,7 @@ export default function BuildManager() {
               })}
             </div>
             <p className="side-hint">{targetInfo.hostNote}</p>
+            <p className="build-policy-note"><Info size={13} /> Активные платформы: Android, Windows и Linux. macOS и iOS отложены до 2032 года.</p>
             <div className="build-format-row">
               <div className="build-format-options" role="group" aria-label="Формат пакета">
                 {targetInfo.formats.map((item) => (
@@ -575,7 +639,7 @@ export default function BuildManager() {
                 <span className="build-signing-icon"><KeyRound size={16} /></span>
                 <div>
                   <strong>{activeProfile.name}</strong>
-                  <small>{PLATFORM_SIGNING_LABELS[activeProfile.platform]} · активный профиль платформы</small>
+                  <small>{PLATFORM_SIGNING_LABELS[activeProfile.platform]} · активный профиль платформы{isPermanentProfile(activeProfile) ? ' · постоянная подпись' : ''}</small>
                   {profileProblems.length ? (
                     <span className="build-signing-issues"><AlertTriangle size={12} /> Профиль заполнен не полностью: {profileProblems[0]}{profileProblems.length > 1 ? ` (+${profileProblems.length - 1})` : ''}</span>
                   ) : (
@@ -588,8 +652,8 @@ export default function BuildManager() {
               <div className="build-signing-card is-empty">
                 <span className="build-signing-icon"><KeyRound size={16} /></span>
                 <div>
-                  <strong>Пользовательская подпись не выбрана</strong>
-                  <small>{targetForProfile(target) ? 'Сборка пройдёт без вашего сертификата или keystore: desktop-пакеты останутся неподписанными, Android — с отладочным ключом.' : 'Для Linux подпись пакетов зависит от дистрибутива и здесь не настраивается.'}</small>
+                  <strong>{appSettings.signWarnNoProfile ? 'Пользовательская подпись не выбрана' : 'Сборка без пользовательской подписи'}</strong>
+                  <small>{targetForProfile(target) ? 'Сборка пройдёт без вашего сертификата или keystore: desktop-пакеты останутся неподписанными, Android — с отладочным ключом. Для стабильных обновлений создайте постоянный ключ Android в менеджере подписей.' : 'Для Linux подпись пакетов зависит от дистрибутива и здесь не настраивается.'}</small>
                 </div>
                 <button type="button" className="btn btn-ghost btn-sm" onClick={openSigning}>Профили</button>
               </div>
@@ -692,7 +756,7 @@ export default function BuildManager() {
 
           <section className="build-history">
             <div className="build-history-head">
-              <h5><History size={14} /> История сборок <span className="meta-count">{history.length}/{HISTORY_LIMIT}</span></h5>
+              <h5><History size={14} /> История сборок <span className="meta-count">{history.length}/{historyLimit}</span></h5>
               <button type="button" className="btn btn-ghost btn-xs" onClick={clearHistory} disabled={!history.length || building}><Trash2 size={12} /> Очистить</button>
             </div>
             {history.length === 0 ? (
@@ -715,7 +779,7 @@ export default function BuildManager() {
           </section>
 
           <p className="side-hint build-disclaimer">
-            Сборка требует целевой ОС и SDK: Windows-пакеты — на Windows, macOS/iOS — на macOS с Xcode, Android — с Android SDK/NDK/JDK. Tauri Studio не эмулирует отсутствующие платформы, не имитирует IPA и не подписывает приложения без ваших сертификатов. Журнал обрезается до {LOG_LIMIT / 1000} тыс. символов на запись.
+            Сборка требует целевую ОС и SDK: Windows-пакеты — на Windows, Android — с Android SDK/NDK/JDK, Linux — на Linux. macOS и iOS отложены до 2032 года и недоступны. Tauri Studio не эмулирует отсутствующие платформы и не подписывает приложения без ваших ключей. Журнал обрезается до {Math.round(buildLogLimit / 1000)} тыс. символов на запись.
           </p>
         </div>
       </div>

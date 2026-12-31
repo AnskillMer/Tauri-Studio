@@ -36,13 +36,25 @@ import { createNodeForKind, getComponentDef } from './registry';
 import {
   clearAutosave,
   loadAutosave,
+  loadLayoutState,
   loadPreferences,
   rememberRecentProject,
+  saveLayoutState,
   savePreferences,
   writeAutosave,
   type RecentProject,
   type WorkspacePreferences,
 } from './persistence';
+import {
+  DEFAULT_SETTINGS,
+  loadSettings,
+  sanitizeSettings,
+  saveSettings,
+  SETTINGS,
+  type AppSettings,
+  type SettingGroupId,
+  type SettingKey,
+} from './settings';
 
 export type ViewMode = 'design' | 'logic' | 'code' | 'preview';
 export type LeftTab = 'project' | 'components' | 'resources' | 'search';
@@ -90,6 +102,7 @@ export interface UIState {
   projectCenterOpen: boolean;
   globalSearchOpen: boolean;
   shortcutsOpen: boolean;
+  settingsOpen: boolean;
   logicRuleId: string | null;
   previewDevice: DeviceTarget;
   inspectorFilter: string;
@@ -111,6 +124,7 @@ export interface StudioState {
   logs: LogEntry[];
   problems: Problem[];
   preferences: WorkspacePreferences;
+  appSettings: AppSettings;
   nodesClipboard: SceneNode[] | null;
   propsClipboard: Partial<NodeProps> | null;
   recoveredFromAutosave: boolean;
@@ -180,14 +194,18 @@ export interface StudioState {
   uninstallExtension: (id: string) => void;
   setTheme: (theme: 'dark' | 'light') => void;
   setPreferences: (patch: Partial<WorkspacePreferences>) => void;
+  setAppSetting: <K extends SettingKey>(key: K, value: AppSettings[K]) => void;
+  resetAppSettings: (group?: SettingGroupId) => void;
   toggleFavorite: (kind: string) => void;
   rememberComponent: (kind: string) => void;
   addRecentProject: (recent: RecentProject) => void;
   forgetAutosave: () => void;
 }
 
-const bootEnvelope = loadAutosave();
+const bootSettings = loadSettings();
+const bootEnvelope = bootSettings.restoreAutosaveOnStart ? loadAutosave() : null;
 const bootPreferences = loadPreferences();
+const bootLayout = bootSettings.layoutRemember ? loadLayoutState() : null;
 const initialProject = bootEnvelope?.project ?? createStarterProject('Моё приложение', 'desktop');
 const initialScreenId = bootEnvelope?.activeScreenId && getScreen(initialProject, bootEnvelope.activeScreenId) ? bootEnvelope.activeScreenId : initialProject.screens[0].id;
 const initialSelected = (bootEnvelope?.selectedIds ?? []).filter((id) => findNode(initialProject, id));
@@ -198,12 +216,12 @@ const INITIAL_UI: UIState = {
   rightTab: 'inspector',
   bottomTab: 'console',
   codeTab: 'tsx',
-  leftOpen: true,
-  rightOpen: true,
-  bottomOpen: true,
-  leftWidth: 264,
-  rightWidth: 304,
-  bottomHeight: 172,
+  leftOpen: bootLayout?.leftOpen ?? bootSettings.layoutStartLeft,
+  rightOpen: bootLayout?.rightOpen ?? bootSettings.layoutStartRight,
+  bottomOpen: bootLayout?.bottomOpen ?? bootSettings.layoutStartBottom,
+  leftWidth: bootLayout?.leftWidth ?? bootSettings.layoutLeftWidth,
+  rightWidth: bootLayout?.rightWidth ?? bootSettings.layoutRightWidth,
+  bottomHeight: bootLayout?.bottomHeight ?? bootSettings.layoutBottomHeight,
   zoom: 100,
   autoFit: false,
   snapEnabled: true,
@@ -217,6 +235,7 @@ const INITIAL_UI: UIState = {
   projectCenterOpen: false,
   globalSearchOpen: false,
   shortcutsOpen: false,
+  settingsOpen: false,
   logicRuleId: null,
   previewDevice: initialProject.target,
   inspectorFilter: '',
@@ -296,6 +315,7 @@ export const useStudio = create<StudioState>((set, get) => ({
   ],
   problems: [],
   preferences: bootPreferences,
+  appSettings: bootSettings,
   nodesClipboard: null,
   propsClipboard: null,
   recoveredFromAutosave: Boolean(bootEnvelope),
@@ -345,7 +365,7 @@ export const useStudio = create<StudioState>((set, get) => ({
       fileName: fileName ?? state.fileName,
       savedAt: at ?? nowIso(),
       ...(handleKey && !handleKey.startsWith('fs:') ? { path: handleKey } : {}),
-    });
+    }, state.appSettings.recentProjectsLimit);
     savePreferences(nextPrefs);
     set({
       dirty: false,
@@ -394,12 +414,13 @@ export const useStudio = create<StudioState>((set, get) => ({
 
   autosaveNow: () => {
     const state = get();
+    if (!state.appSettings.autosaveEnabled) return false;
     const ok = writeAutosave({
       savedAt: nowIso(),
       project: state.project,
       activeScreenId: state.activeScreenId,
       selectedIds: state.selectedIds,
-    });
+    }, state.appSettings.autosaveLimitMb * 1024 * 1024);
     if (ok) set({ autosavedAt: nowIso(), recoveredFromAutosave: false });
     return ok;
   },
@@ -420,8 +441,14 @@ export const useStudio = create<StudioState>((set, get) => ({
   },
 
   log: (level, message) => {
+    const state = get();
     const entry: LogEntry = { id: uid('log'), time: new Date().toLocaleTimeString('ru-RU'), level, message };
-    set({ logs: [...get().logs.slice(-299), entry] });
+    const limit = Math.max(10, state.appSettings.logLimit);
+    const patch: Partial<StudioState> = { logs: [...state.logs.slice(-(limit - 1)), entry] };
+    if (level === 'error' && state.appSettings.logAutoOpenConsole) {
+      patch.ui = { ...state.ui, bottomOpen: true, bottomTab: 'console' };
+    }
+    set(patch);
   },
 
   clearLogs: () => set({ logs: [] }),
@@ -543,8 +570,9 @@ export const useStudio = create<StudioState>((set, get) => ({
       copy.name = `${node.name} — копия`;
       if (copy.parentId && idMap.has(copy.parentId)) copy.parentId = idMap.get(copy.parentId)!;
       else if (rootSet.has(node.id)) copy.parentId = node.parentId;
-      copy.props.x += 24;
-      copy.props.y += 24;
+      const offset = state.appSettings.canvasPasteOffset;
+      copy.props.x += offset;
+      copy.props.y += offset;
       copies.push(copy);
     }
     state.mutate((draft) => {
@@ -579,8 +607,9 @@ export const useStudio = create<StudioState>((set, get) => ({
       // If pasted into the same screen, do not keep parent links to components
       // that are not part of the copied subtree.
       copy.parentId = copy.parentId && idMap.has(copy.parentId) ? idMap.get(copy.parentId)! : null;
-      copy.props.x += 28;
-      copy.props.y += 28;
+      const offset = state.appSettings.canvasPasteOffset;
+      copy.props.x += offset;
+      copy.props.y += offset;
       copy.name = `${node.name.replace(/ — копия$/, '')} — вставка`;
       return copy;
     });
@@ -1070,9 +1099,30 @@ export const useStudio = create<StudioState>((set, get) => ({
   },
 
   addRecentProject: (recent) => {
-    const next = rememberRecentProject(get().preferences, recent);
+    const next = rememberRecentProject(get().preferences, recent, get().appSettings.recentProjectsLimit);
     savePreferences(next);
     set({ preferences: next });
+  },
+
+  setAppSetting: (key, value) => {
+    const state = get();
+    const next = sanitizeSettings({ ...state.appSettings, [key]: value });
+    saveSettings(next);
+    set({ appSettings: next });
+  },
+
+  resetAppSettings: (group) => {
+    const state = get();
+    let next: AppSettings;
+    if (group) {
+      const patch: Record<string, boolean | number | string> = {};
+      for (const def of SETTINGS) if (def.group === group) patch[def.key] = def.default;
+      next = sanitizeSettings({ ...state.appSettings, ...patch });
+    } else {
+      next = { ...DEFAULT_SETTINGS };
+    }
+    saveSettings(next);
+    set({ appSettings: next });
   },
 
   forgetAutosave: () => {

@@ -539,6 +539,44 @@
   color: var(--ok);
 }
 
+.build-target.is-postponed,
+.build-target.is-postponed:disabled {
+  border-style: dashed;
+  opacity: 0.7;
+}
+
+.build-target.is-postponed:disabled {
+  cursor: not-allowed;
+}
+
+.build-target > small.build-target-postponed {
+  padding: 1px 6px;
+  border: 1px solid var(--warn-border);
+  border-radius: 999px;
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.build-policy-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin: 2px 0 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--card);
+  color: var(--text-3);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.build-policy-note > svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--info);
+}
+
 .build-format-row {
   display: flex;
   flex-direction: column;
@@ -1986,5 +2024,176 @@
 
   .extensions-head > small {
     text-align: left;
+  }
+}
+
+
+/* ---------- Постоянная подпись Android ---------- */
+.signing-postponed-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--warn-border);
+  border-radius: 10px;
+  background: var(--warn-soft);
+  color: var(--text-2);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.signing-postponed-note > svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--warn);
+}
+
+.signing-create-grid .btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.signing-create-grid .btn small {
+  margin-left: 2px;
+  color: var(--warn);
+  font-size: 9.5px;
+  font-weight: 650;
+}
+
+.signing-permanent-cta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--accent-border);
+  border-radius: 10px;
+  background: var(--accent-soft);
+}
+
+.signing-permanent-cta > div {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.signing-permanent-cta strong {
+  color: var(--text);
+  font-size: 12px;
+}
+
+.signing-permanent-cta small {
+  color: var(--text-2);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.signing-permanent-cta .btn {
+  flex: none;
+}
+
+.signing-permanent {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border-2);
+  border-radius: 11px;
+  background: var(--card);
+}
+
+.signing-permanent.is-ready {
+  border-color: var(--ok-border);
+  background: var(--ok-soft);
+}
+
+.signing-permanent > .side-hint {
+  display: block;
+  margin: 0;
+}
+
+.signing-permanent > .side-hint code {
+  overflow-wrap: anywhere;
+}
+
+.signing-permanent-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.signing-permanent-head > div {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.signing-permanent-head strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+  font-size: 12.5px;
+}
+
+.signing-permanent-head strong svg {
+  color: var(--accent-2);
+}
+
+.signing-permanent-head small {
+  color: var(--text-2);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.signing-permanent-alias {
+  display: grid;
+  gap: 4px;
+}
+
+.signing-permanent-info {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 9px 10px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--panel);
+}
+
+.signing-permanent-info > div {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr);
+  gap: 8px;
+  align-items: baseline;
+}
+
+.signing-permanent-info dt {
+  color: var(--text-3);
+  font-size: 11px;
+}
+
+.signing-permanent-info dd {
+  margin: 0;
+  color: var(--text);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+
+.signing-permanent-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+@media (max-width: 760px) {
+  .signing-permanent-cta {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .signing-permanent-info > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
   }
 }

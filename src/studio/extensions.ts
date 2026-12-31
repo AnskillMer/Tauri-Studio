@@ -169,24 +169,50 @@ function hasUnsafeKeys(value: unknown, depth = 0): boolean {
   return Object.entries(value).some(([key, item]) => ['__proto__', 'prototype', 'constructor'].includes(key) || hasUnsafeKeys(item, depth + 1));
 }
 
+/** Validation switches driven by the «Расширения» settings group. */
+export interface ExtensionValidationOptions {
+  checkVersion?: boolean;
+  checkDependencies?: boolean;
+  checkConflicts?: boolean;
+  checkDangerousKeys?: boolean;
+  checkChecksum?: boolean;
+  maxManifestKb?: number;
+  maxComponents?: number;
+}
+
+function validationOptions(options: ExtensionValidationOptions = {}): Required<ExtensionValidationOptions> {
+  return {
+    checkVersion: options.checkVersion ?? true,
+    checkDependencies: options.checkDependencies ?? true,
+    checkConflicts: options.checkConflicts ?? true,
+    checkDangerousKeys: options.checkDangerousKeys ?? true,
+    checkChecksum: options.checkChecksum ?? true,
+    maxManifestKb: Math.min(512, Math.max(16, Math.round(options.maxManifestKb ?? 200))),
+    maxComponents: Math.min(128, Math.max(8, Math.round(options.maxComponents ?? 64))),
+  };
+}
+
 /** Validate an untrusted manifest from a file before any part of it is executed or saved. */
-export function validateExtensionManifest(raw: unknown): { ok: true; package: ExtensionPackage } | { ok: false; error: string } {
+export function validateExtensionManifest(raw: unknown, options: ExtensionValidationOptions = {}): { ok: true; package: ExtensionPackage } | { ok: false; error: string } {
+  const config = validationOptions(options);
   if (!isPlainObject(raw)) return { ok: false, error: 'Манифест расширения должен быть JSON-объектом.' };
-  if (JSON.stringify(raw).length > 200_000) return { ok: false, error: 'Манифест расширения превышает допустимый размер 200 КБ.' };
-  if (hasUnsafeKeys(raw)) return { ok: false, error: 'Манифест содержит недопустимые ключи (__proto__, prototype, constructor).' };
+  const serialized = JSON.stringify(raw);
+  const bytes = typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(serialized).length : serialized.length;
+  if (bytes > config.maxManifestKb * 1024) return { ok: false, error: `Манифест расширения превышает допустимый размер ${config.maxManifestKb} КБ.` };
+  if (config.checkDangerousKeys && hasUnsafeKeys(raw)) return { ok: false, error: 'Манифест содержит недопустимые ключи (__proto__, prototype, constructor).' };
   const { id, name, version, description, author, minStudioVersion, dependencies, tags, components } = raw;
   if (typeof id !== 'string' || !/^[a-z0-9][a-z0-9._-]{2,63}$/.test(id)) return { ok: false, error: 'id расширения: строчные латинские буквы, цифры, точка, дефис; длина 3–64.' };
   if (typeof name !== 'string' || !name.trim()) return { ok: false, error: 'Не указано имя расширения.' };
   if (typeof version !== 'string' || !parseSemver(version)) return { ok: false, error: 'Версия расширения должна быть в формате SemVer (например 1.0.0).' };
   if (typeof minStudioVersion !== 'string' || !parseSemver(minStudioVersion)) return { ok: false, error: 'minStudioVersion должен быть в формате SemVer.' };
-  if (compareSemver(APP_VERSION, minStudioVersion) < 0) {
+  if (config.checkVersion && compareSemver(APP_VERSION, minStudioVersion) < 0) {
     return { ok: false, error: `Расширение требует Tauri Studio ${minStudioVersion} или новее; установлена версия ${APP_VERSION}.` };
   }
   if (dependencies !== undefined && (!Array.isArray(dependencies) || dependencies.some((item) => typeof item !== 'string'))) {
     return { ok: false, error: 'dependencies должен быть массивом идентификаторов расширений.' };
   }
   if (!Array.isArray(components) || components.length === 0) return { ok: false, error: 'Расширение должно содержать хотя бы один компонент.' };
-  if (components.length > 64) return { ok: false, error: 'Одно расширение может содержать не более 64 компонентов.' };
+  if (components.length > config.maxComponents) return { ok: false, error: `Одно расширение может содержать не более ${config.maxComponents} компонентов.` };
   const kinds = new Set<string>();
   const cleanedComponents: ExtensionComponent[] = [];
   for (const [index, component] of components.entries()) {
@@ -243,24 +269,29 @@ export function validateExtensionManifest(raw: unknown): { ok: true; package: Ex
 }
 
 /** Install a catalog or uploaded package after compatibility checks. */
-export async function installExtensionPackage(pkg: ExtensionPackage, installed: InstalledExtension[]): Promise<{ ok: true; extension: InstalledExtension } | { ok: false; error: string }> {
-  const validated = validateExtensionManifest(pkg);
+export async function installExtensionPackage(pkg: ExtensionPackage, installed: InstalledExtension[], options: ExtensionValidationOptions = {}): Promise<{ ok: true; extension: InstalledExtension } | { ok: false; error: string }> {
+  const config = validationOptions(options);
+  const validated = validateExtensionManifest(pkg, options);
   if (!validated.ok) return validated;
   const candidate = validated.package;
-  for (const dependency of candidate.dependencies) {
-    if (!installed.some((extension) => extension.id === dependency)) {
-      return { ok: false, error: `Сначала установите зависимость «${dependency}».` };
+  if (config.checkDependencies) {
+    for (const dependency of candidate.dependencies) {
+      if (!installed.some((extension) => extension.id === dependency)) {
+        return { ok: false, error: `Сначала установите зависимость «${dependency}».` };
+      }
     }
   }
   const builtInKinds = new Set(['Button', 'Label', 'Text', 'Icon', 'Image', 'Divider', 'Badge', 'Avatar', 'Input', 'TextArea', 'Checkbox', 'RadioButton', 'Switch', 'Slider', 'ProgressBar', 'Dropdown', 'Rating', 'Form', 'Container', 'Card', 'Panel', 'ScrollView', 'Group', 'Tabs', 'Menu', 'NavigationBar', 'Breadcrumbs', 'Stepper', 'Accordion', 'Dialog', 'List', 'Table', 'DataGrid', 'Chart', 'PieChart', 'Calendar', 'Video', 'Audio']);
   const usedKinds = new Map<string, string>();
   for (const extension of installed) if (extension.id !== candidate.id) for (const component of extension.components) usedKinds.set(component.kind, extension.name);
-  for (const component of candidate.components) {
-    if (builtInKinds.has(component.kind)) return { ok: false, error: `Компонент ${component.kind} конфликтует со встроенным компонентом Tauri Studio.` };
-    if (usedKinds.has(component.kind)) return { ok: false, error: `Компонент ${component.kind} уже предоставляется расширением «${usedKinds.get(component.kind)}».` };
+  if (config.checkConflicts) {
+    for (const component of candidate.components) {
+      if (builtInKinds.has(component.kind)) return { ok: false, error: `Компонент ${component.kind} конфликтует со встроенным компонентом Tauri Studio.` };
+      if (usedKinds.has(component.kind)) return { ok: false, error: `Компонент ${component.kind} уже предоставляется расширением «${usedKinds.get(component.kind)}».` };
+    }
   }
   const manifest = { id: candidate.id, name: candidate.name, version: candidate.version, minStudioVersion: candidate.minStudioVersion, dependencies: candidate.dependencies, components: candidate.components };
-  const checksum = await sha256Hex(JSON.stringify(manifest));
+  const checksum = config.checkChecksum ? await sha256Hex(JSON.stringify(manifest)) : '';
   return {
     ok: true,
     extension: {

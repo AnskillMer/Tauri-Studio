@@ -44,6 +44,7 @@ import {
   downloadTextFile,
   openProjectFile,
   saveProjectFile,
+  saveLayoutState,
 } from './persistence';
 import { studioActions, useStudio, type BottomTab, type LogEntry, type ViewMode } from './store';
 import { IconButton } from './components/ui';
@@ -59,7 +60,10 @@ import ExtensionsManager from './components/ExtensionsManager';
 import ProjectCenter from './components/ProjectCenter';
 import ShortcutsModal from './components/ShortcutsModal';
 import SigningManager from './components/SigningManager';
+import SettingsModal from './components/SettingsModal';
+import { ContextMenu, type ContextMenuRequest } from './components/ContextMenu';
 import { Modal } from './components/ui';
+import { applySettingsToDocument } from './settings';
 
 type MenuId = 'file' | 'edit' | 'view' | 'project' | 'build' | 'help';
 
@@ -107,6 +111,7 @@ export default function App() {
   const recoveredFromAutosave = useStudio((state) => state.recoveredFromAutosave);
   const ui = useStudio((state) => state.ui);
   const preferences = useStudio((state) => state.preferences);
+  const settings = useStudio((state) => state.appSettings);
   const canUndo = useStudio((state) => state.past.length > 0);
   const canRedo = useStudio((state) => state.future.length > 0);
   const logs = useStudio((state) => state.logs);
@@ -119,6 +124,7 @@ export default function App() {
 
   const [openMenu, setOpenMenu] = useState<MenuId | null>(null);
   const [aboutOpen, setAboutOpen] = useState(false);
+  const [tabMenu, setTabMenu] = useState<ContextMenuRequest | null>(null);
   const [previewRunKey, setPreviewRunKey] = useState(0);
   const [dragging, setDragging] = useState<'left' | 'right' | 'bottom' | null>(null);
   const dragRef = useRef<{ kind: 'left' | 'right' | 'bottom'; startX: number; startY: number; start: number } | null>(null);
@@ -136,16 +142,58 @@ export default function App() {
     useStudio.getState().setProblems(problems);
   }, [problems]);
 
+  /* ------------------------------- Settings -------------------------------- */
+  // Global settings drive CSS variables (font size, radii, animations, topbar
+  // height, focus ring) and compact/layout data attributes.
+  useEffect(() => {
+    applySettingsToDocument(settings);
+  }, [settings]);
+
+  // Apply panel-size settings when the user changes them. Values restored from
+  // the remembered layout at boot are intentionally left untouched.
+  const prevLayoutSettings = useRef({
+    left: settings.layoutLeftWidth,
+    right: settings.layoutRightWidth,
+    bottom: settings.layoutBottomHeight,
+  });
+  useEffect(() => {
+    const prev = prevLayoutSettings.current;
+    const patch: { leftWidth?: number; rightWidth?: number; bottomHeight?: number } = {};
+    if (prev.left !== settings.layoutLeftWidth) patch.leftWidth = settings.layoutLeftWidth;
+    if (prev.right !== settings.layoutRightWidth) patch.rightWidth = settings.layoutRightWidth;
+    if (prev.bottom !== settings.layoutBottomHeight) patch.bottomHeight = settings.layoutBottomHeight;
+    prevLayoutSettings.current = {
+      left: settings.layoutLeftWidth,
+      right: settings.layoutRightWidth,
+      bottom: settings.layoutBottomHeight,
+    };
+    if (Object.keys(patch).length) setUI(patch);
+  }, [settings.layoutLeftWidth, settings.layoutRightWidth, settings.layoutBottomHeight, setUI]);
+
+  // Remember panel visibility and sizes between launches when enabled.
+  useEffect(() => {
+    if (!settings.layoutRemember) return;
+    saveLayoutState({
+      leftOpen: ui.leftOpen,
+      rightOpen: ui.rightOpen,
+      bottomOpen: ui.bottomOpen,
+      leftWidth: ui.leftWidth,
+      rightWidth: ui.rightWidth,
+      bottomHeight: ui.bottomHeight,
+    });
+  }, [settings.layoutRemember, ui.leftOpen, ui.rightOpen, ui.bottomOpen, ui.leftWidth, ui.rightWidth, ui.bottomHeight]);
+
   /* ------------------------------ Autosave --------------------------------- */
   // The initial boot project is already restored from autosave; write a new
   // autosave only after the user actually changes the document (debounced).
   useEffect(() => {
+    if (!settings.autosaveEnabled) return;
     if (project === bootProjectRef.current) return;
     const timer = window.setTimeout(() => {
       useStudio.getState().autosaveNow();
-    }, 900);
+    }, settings.autosaveDelayMs);
     return () => window.clearTimeout(timer);
-  }, [project, activeScreenId]);
+  }, [project, activeScreenId, settings.autosaveEnabled, settings.autosaveDelayMs]);
 
   useEffect(() => {
     const flush = () => {
@@ -191,7 +239,7 @@ export default function App() {
 
   const openProject = useCallback(async () => {
     const store = useStudio.getState();
-    if (store.dirty && !window.confirm(`В проекте «${store.project.name}» есть несохранённые изменения. Открыть другой проект? Несохранённые правки будут потеряны (автосохранение перезапишется).`)) return;
+    if (store.appSettings.confirmUnsavedOpen && store.dirty && !window.confirm(`В проекте «${store.project.name}» есть несохранённые изменения. Открыть другой проект? Несохранённые правки будут потеряны (автосохранение перезапишется).`)) return;
     try {
       const opened = await openProjectFile();
       if (!opened) return;
@@ -305,6 +353,11 @@ export default function App() {
         void openProject();
         return;
       }
+      if (mod && key === ',') {
+        event.preventDefault();
+        store.setUI({ settingsOpen: !store.ui.settingsOpen });
+        return;
+      }
       if (key === 'f5') {
         event.preventDefault();
         store.setUI({ previewOpen: true });
@@ -354,8 +407,34 @@ export default function App() {
     const screen = store.project.screens.find((item) => item.id === screenId);
     if (!screen) return;
     const hasNodes = screen.nodes.length > 0;
-    if (hasNodes && !window.confirm(`Удалить ${screen.type === 'window' ? 'окно' : 'экран'} «${screen.name}» и все его компоненты (${screen.nodes.length})? Действие можно отменить через Ctrl+Z.`)) return;
+    if (store.appSettings.confirmDeleteScreen && hasNodes && !window.confirm(`Удалить ${screen.type === 'window' ? 'окно' : 'экран'} «${screen.name}» и все его компоненты (${screen.nodes.length})? Действие можно отменить через Ctrl+Z.`)) return;
     store.deleteScreen(screenId);
+  }
+
+  function renameScreen(screenId: string, currentName: string) {
+    const next = window.prompt('Переименовать экран', currentName);
+    if (next && next.trim()) useStudio.getState().updateScreen(screenId, { name: next.trim().slice(0, 60) });
+  }
+
+  function openScreenMenu(event: React.MouseEvent, screenId: string) {
+    event.preventDefault();
+    event.stopPropagation();
+    const store = useStudio.getState();
+    const screen = store.project.screens.find((item) => item.id === screenId);
+    if (!screen) return;
+    setTabMenu({
+      x: event.clientX,
+      y: event.clientY,
+      title: `${screen.type === 'window' ? 'Окно' : 'Экран'} «${screen.name}»`,
+      entries: [
+        { label: 'Открыть', icon: <Eye size={14} />, disabled: screen.id === store.activeScreenId, onSelect: () => store.setActiveScreen(screen.id) },
+        { label: 'Переименовать…', icon: <Settings2 size={14} />, onSelect: () => renameScreen(screen.id, screen.name) },
+        { label: 'Дублировать', icon: <Square size={14} />, onSelect: () => store.duplicateScreen(screen.id) },
+        { label: 'Сделать стартовым', icon: <Play size={14} />, checked: store.project.startScreenId === screen.id, disabled: store.project.startScreenId === screen.id, onSelect: () => store.setStartScreen(screen.id) },
+        { separator: true },
+        { label: 'Удалить', icon: <X size={14} />, danger: true, shortcut: 'Del', disabled: store.project.screens.length <= 1, onSelect: () => closeTab(screen.id) },
+      ],
+    });
   }
 
   function addScreenFromMenu(type: 'screen' | 'window') {
@@ -383,6 +462,8 @@ export default function App() {
         { label: 'Скачать App.tsx', icon: <Download size={14} />, onSelect: exportAppSource },
         { separator: true },
         { label: 'Центр проектов', icon: <AppWindow size={14} />, onSelect: () => setUI({ projectCenterOpen: true }) },
+        { separator: true },
+        { label: 'Настройки…', shortcut: `${MOD}+,`, icon: <Settings2 size={14} />, onSelect: () => setUI({ settingsOpen: true }) },
       ],
     },
     {
@@ -572,18 +653,19 @@ export default function App() {
 
         <div className="screen-tabs" role="tablist" aria-label="Экраны и окна проекта">
           {project.screens.map((screen) => (
-            <div key={screen.id} className={`screen-tab ${screen.id === activeScreen.id ? 'is-active' : ''}`}>
+            <div
+              key={screen.id}
+              className={`screen-tab ${screen.id === activeScreen.id ? 'is-active' : ''}`}
+              onContextMenu={(event) => openScreenMenu(event, screen.id)}
+            >
               <button
                 type="button"
                 role="tab"
                 aria-selected={screen.id === activeScreen.id}
                 className="screen-tab-main"
                 onClick={() => useStudio.getState().setActiveScreen(screen.id)}
-                onDoubleClick={() => {
-                  const next = window.prompt('Переименовать экран', screen.name);
-                  if (next && next.trim()) useStudio.getState().updateScreen(screen.id, { name: next.trim().slice(0, 60) });
-                }}
-                title={`${screen.type === 'window' ? 'Окно' : 'Экран'} «${screen.name}» · компонентов: ${screen.nodes.length}. Двойной клик — переименовать.`}
+                onDoubleClick={() => renameScreen(screen.id, screen.name)}
+                title={`${screen.type === 'window' ? 'Окно' : 'Экран'} «${screen.name}» · компонентов: ${screen.nodes.length}. Двойной клик — переименовать, ПКМ — меню экрана.`}
               >
                 {screen.type === 'window' ? <AppWindow size={13} /> : <Layers size={13} />}
                 <span className="screen-tab-name">{screen.name}</span>
@@ -603,7 +685,10 @@ export default function App() {
         </div>
 
         <div className="view-bar-right">
-          <span className="view-meta" title="Размер холста целевого устройства">{canvasWidth} × {canvasHeight} · {project.target === 'mobile' ? 'Mobile' : 'Desktop'}</span>
+          {settings.uiShowViewMeta ? (
+            <span className="view-meta" title="Размер холста целевого устройства">{canvasWidth} × {canvasHeight} · {project.target === 'mobile' ? 'Mobile' : 'Desktop'}</span>
+          ) : null}
+          <IconButton icon={<Settings2 size={15} />} title={`Настройки (${MOD}+,)`} active={ui.settingsOpen} onClick={() => setUI({ settingsOpen: true })} />
           <IconButton icon={preferences.theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />} title={preferences.theme === 'dark' ? 'Включить светлую тему' : 'Включить тёмную тему'} onClick={() => setTheme(preferences.theme === 'dark' ? 'light' : 'dark')} />
           <IconButton icon={<PanelLeft size={15} />} title={ui.leftOpen ? 'Скрыть левую панель' : 'Показать левую панель'} active={ui.leftOpen} onClick={() => setUI({ leftOpen: !ui.leftOpen })} />
           <IconButton icon={<PanelBottom size={15} />} title={ui.bottomOpen ? 'Скрыть нижнюю панель' : 'Показать нижнюю панель'} active={ui.bottomOpen} onClick={() => setUI({ bottomOpen: !ui.bottomOpen })} />
@@ -624,7 +709,7 @@ export default function App() {
               aria-label="Изменить ширину левой панели"
               title="Потяните, чтобы изменить ширину панели. Двойной клик — сбросить."
               onPointerDown={(event) => startResize('left', event)}
-              onDoubleClick={() => setUI({ leftWidth: 264 })}
+              onDoubleClick={() => setUI({ leftWidth: settings.layoutLeftWidth })}
             />
           </>
         ) : (
@@ -676,7 +761,7 @@ export default function App() {
                 aria-label="Изменить высоту нижней панели"
                 title="Потяните, чтобы изменить высоту панели. Двойной клик — сбросить."
                 onPointerDown={(event) => startResize('bottom', event)}
-                onDoubleClick={() => setUI({ bottomHeight: 172 })}
+                onDoubleClick={() => setUI({ bottomHeight: settings.layoutBottomHeight })}
               />
               <section className="bottom-panel" style={{ height: ui.bottomHeight }} aria-label="Консоль и проблемы">
                 <BottomPanel />
@@ -694,7 +779,7 @@ export default function App() {
               aria-label="Изменить ширину правой панели"
               title="Потяните, чтобы изменить ширину панели. Двойной клик — сбросить."
               onPointerDown={(event) => startResize('right', event)}
-              onDoubleClick={() => setUI({ rightWidth: 304 })}
+              onDoubleClick={() => setUI({ rightWidth: settings.layoutRightWidth })}
             />
             <aside className="right-panel" style={{ width: ui.rightWidth }} aria-label="Правая панель: инспектор, иерархия, события">
               <RightPanel />
@@ -707,6 +792,7 @@ export default function App() {
         )}
       </div>
 
+      {settings.uiShowStatusbar ? (
       <footer className="statusbar">
         <div className="status-left">
           <button type="button" className="status-btn" onClick={() => goToProblems('console')} title="Открыть консоль">
@@ -742,12 +828,15 @@ export default function App() {
           </button>
         </div>
       </footer>
+      ) : null}
 
       {ui.projectCenterOpen ? <ProjectCenter /> : null}
       {ui.extensionsOpen ? <ExtensionsManager /> : null}
       {ui.buildOpen ? <BuildManager /> : null}
       {ui.signingOpen ? <SigningManager /> : null}
       {ui.shortcutsOpen ? <ShortcutsModal /> : null}
+      {ui.settingsOpen ? <SettingsModal /> : null}
+      {tabMenu ? <ContextMenu request={tabMenu} onClose={() => setTabMenu(null)} /> : null}
       {aboutOpen ? (
         <Modal
           title="О Tauri Studio"
@@ -762,7 +851,8 @@ export default function App() {
             <p><strong>Tauri Studio 0.1.0</strong> — визуальный конструктор, редактор стилей и логики, генератор React/TSX-кода и менеджер сборки Tauri 2 в одном приложении. Интерфейс работает и в браузере, и в desktop-оболочке Tauri; нативные сборки и диалоги доступны только в desktop-оболочке.</p>
             <h4>Что входит в версию 0.1.0</h4>
             <ul>
-              <li>Оболочка IDE: меню, вкладки экранов, перетаскиваемые границы панелей, светлая и тёмная темы.</li>
+              <li>Оболочка IDE: меню, вкладки экранов, перетаскиваемые границы панелей, светлая и тёмная темы, контекстные меню по ПКМ на холсте, компонентах и вкладках экранов.</li>
+              <li>Настройки: 70 параметров в 10 разделах — интерфейс, рабочая область, холст, код, предпросмотр, файлы, журналы, сборка, подпись и расширения.</li>
               <li>Визуальный конструктор: перетаскивание, изменение размера, поворот, направляющие и привязки, слои и иерархия, группы, отмена и повтор, масштаб.</li>
               <li>Библиотека компонентов и расширения: встроенные компоненты, локальный каталог и импорт проверенных JSON-манифестов.</li>
               <li>Редактор стилей и инспектор: заливки и градиенты с цветовыми точками, границы, тени, свечение, размытие, типографика, независимые радиусы.</li>
@@ -773,9 +863,9 @@ export default function App() {
             </ul>
             <h4>Честные ограничения</h4>
             <ul>
-              <li>Сборка Windows-пакетов возможна только на Windows, macOS/iOS — на macOS с Xcode, Android — при установленных Android SDK, NDK и JDK.</li>
-              <li>iOS: Tauri Studio не имитирует IPA. Если Xcode не экспортировал файл, сборка сообщит об этом и предложит Archive → Distribute App.</li>
-              <li>Подписи: используются только ваши сертификаты и keystore; пароли живут в памяти сессии и не записываются в проект.</li>
+              <li>Активные направления: Android, Windows и Linux. macOS и iOS отложены до 2032 года и недоступны для сборки и подписи.</li>
+              <li>Сборка Windows-пакетов возможна только на Windows, Android — при установленных Android SDK, NDK и JDK, Linux — на Linux.</li>
+              <li>Подписи: используются только ваши сертификаты и keystore; пароли не записываются в проект. Для Android можно один раз создать постоянный ключ в папке данных Tauri Studio — он переиспользуется во всех релизах, чтобы обновления имели ту же подпись.</li>
               <li>Маркетплейс расширений — локальный каталог и импорт манифестов; удалённого реестра нет.</li>
             </ul>
           </div>

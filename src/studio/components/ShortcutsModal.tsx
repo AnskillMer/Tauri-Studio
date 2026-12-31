@@ -22,6 +22,7 @@ const GROUPS: ShortcutGroup[] = [
       { keys: [IS_MAC ? '⇧' : 'Ctrl', IS_MAC ? '⌘' : 'Shift', 'S'], label: 'Сохранить как… (новый файл)' },
       { keys: mod('O'), label: 'Открыть проект из файла' },
       { keys: mod('K'), label: 'Универсальный поиск по проекту' },
+      { keys: mod(','), label: 'Открыть или закрыть настройки (70 параметров)' },
       { keys: ['F5'], label: 'Открыть предпросмотр приложения' },
     ],
   },
@@ -32,6 +33,7 @@ const GROUPS: ShortcutGroup[] = [
       { keys: [IS_MAC ? '⇧' : 'Ctrl', IS_MAC ? '⌘' : 'Shift', 'Z'], label: 'Повторить действие (также Ctrl+Y)' },
       { keys: mod('D'), label: 'Дублировать выбранные компоненты' },
       { keys: mod('C'), label: 'Копировать выбранные компоненты во внутренний буфер' },
+      { keys: mod('X'), label: 'Вырезать выбранные компоненты во внутренний буфер' },
       { keys: mod('V'), label: 'Вставить компоненты из внутреннего буфера' },
       { keys: ['Delete'], label: 'Удалить выбранные компоненты (или Backspace)' },
     ],
@@ -47,6 +49,7 @@ const GROUPS: ShortcutGroup[] = [
       { keys: mod('A'), label: 'Выделить все компоненты активного экрана' },
       { keys: [IS_MAC ? '⌘' : 'Ctrl', 'Колесо'], label: 'Масштаб холста (25–200 %)' },
       { keys: ['Esc'], label: 'Снять выделение / отменить переименование' },
+      { keys: ['ПКМ'], label: 'Контекстное меню компонента, фона холста или вкладки экрана' },
     ],
   },
   {
@@ -72,7 +75,7 @@ export default function ShortcutsModal() {
       onClose={() => setUI({ shortcutsOpen: false })}
       footer={
         <>
-          <span className="modal-foot-note">Сочетания не срабатывают, когда фокус находится в поле ввода, текстовом редакторе или открыт диалог.</span>
+          <span className="modal-foot-note">Ctrl+S, Ctrl+O, Ctrl+K и Ctrl+, работают даже из поля ввода; остальные сочетания не срабатывают, когда фокус в поле, редакторе или открыт диалог.</span>
           <div className="modal-foot-actions">
             <button type="button" className="btn btn-primary" onClick={() => setUI({ shortcutsOpen: false })}>Понятно</button>
           </div>

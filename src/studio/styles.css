@@ -11,4 +11,6 @@
 @import './styles/code.css';
 @import './styles/preview.css';
 @import './styles/modals.css';
+@import './styles/context.css';
+@import './styles/settings.css';
 @import './styles/responsive.css';

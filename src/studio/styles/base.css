@@ -7,13 +7,14 @@
   color-scheme: dark;
   --font: 'Inter', 'SF Pro Text', 'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif;
   --mono: 'JetBrains Mono', 'SFMono-Regular', ui-monospace, Menlo, Consolas, 'Liberation Mono', monospace;
-  --r-xs: 5px;
-  --r-sm: 7px;
-  --r-md: 9px;
-  --r-lg: 12px;
-  --r-xl: 16px;
-  --topbar-h: 48px;
-  --viewbar-h: 42px;
+  --r-xs: 6px;
+  --r-sm: 8px;
+  --r-md: 10px;
+  --r-lg: 13px;
+  --r-xl: 17px;
+  --ui-font-size: 13px;
+  --topbar-h: 52px;
+  --viewbar-h: 44px;
   --anim: 140ms cubic-bezier(0.2, 0.6, 0.3, 1);
   --focus-ring: 0 0 0 3px var(--accent-soft-2);
 }
@@ -138,7 +139,7 @@ body {
   background: #0a0c13;
   color: #e9ecf5;
   font-family: var(--font);
-  font-size: 13px;
+  font-size: var(--ui-font-size);
   line-height: 1.45;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
@@ -183,6 +184,53 @@ svg {
 :focus-visible {
   outline: 2px solid var(--accent-2);
   outline-offset: 1px;
+}
+
+:root[data-focus-ring='on'] :focus-visible {
+  box-shadow: var(--focus-ring);
+}
+
+:root[data-focus-ring='off'] :focus-visible {
+  outline-color: transparent;
+  box-shadow: none;
+}
+
+/* Настройки интерфейса: выключенные анимации и компактная верхняя панель. */
+:root[data-animations='off'] *,
+:root[data-animations='off'] *::before,
+:root[data-animations='off'] *::after {
+  animation-duration: 0.001ms !important;
+  animation-delay: 0ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
+  transition-delay: 0ms !important;
+  scroll-behavior: auto !important;
+}
+
+:root[data-compact-topbar='true'] .topbar {
+  gap: 8px;
+  padding: 0 10px;
+}
+
+:root[data-compact-topbar='true'] .topbar .btn-label,
+:root[data-compact-topbar='true'] .topbar .project-file-name,
+:root[data-compact-topbar='true'] .topbar .top-search span {
+  display: none;
+}
+
+:root[data-compact-topbar='true'] .topbar .btn {
+  padding-left: 8px;
+  padding-right: 8px;
+}
+
+:root[data-compact-topbar='true'] .brand-mark {
+  width: 24px;
+  height: 24px;
+}
+
+:root[data-compact-topbar='true'] .top-search {
+  padding-left: 8px;
+  padding-right: 8px;
 }
 
 * {
