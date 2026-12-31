@@ -31,10 +31,28 @@
 
 В ходе подготовки тестов были найдены и исправлены три реальные ошибки: встроенный каталог расширений не проходил собственную проверку манифеста (неподдерживаемые `baseKind` и тип поля `lines`); runtime не отрисовывал компоненты расширений по `baseKind`; сгенерированный `App.tsx` с `as const` не компилировался в строгом режиме.
 
+## Сборка на GitHub Actions (31.12.2026)
+
+Репозиторий: <https://github.com/AnskillMer/Tauri-Studio> (приватный), ветка `main`, коммит `60b590f`.
+
+| Workflow | Run | Результат | Что подтверждено |
+| --- | --- | --- | --- |
+| CI (`ci.yml`, push) | [52972429496](https://github.com/AnskillMer/Tauri-Studio/actions/runs/52972429496) | success | `npm ci`, `npm run typecheck`, `npm test`, `npm run build`; отдельный job — `cargo check` на Ubuntu 22.04 с системными зависимостями Tauri |
+| Build desktop bundles (`build.yml`, workflow_dispatch) | [52972435816](https://github.com/AnskillMer/Tauri-Studio/actions/runs/52972435816) | success (все 3 job) | реальная `npm run tauri build` на runner'ах GitHub |
+
+Артефакты сборки (скачаны и проверены локально, хранятся 14 дней):
+
+- **Linux x64** (`tauri-studio-0.1.0-linux-x64`): `Tauri Studio_0.1.0_amd64.deb` (5,7 МБ), `Tauri Studio-0.1.0-1.x86_64.rpm` (5,7 МБ), `Tauri Studio_0.1.0_amd64.AppImage` (80,4 МБ).
+- **Windows x64** (`tauri-studio-0.1.0-windows-x64`): `Tauri Studio_0.1.0_x64-setup.exe` (NSIS, 4,5 МБ), `Tauri Studio_0.1.0_x64_en-US.msi` (5,5 МБ).
+- **macOS aarch64** (`tauri-studio-0.1.0-macos`): `Tauri Studio_0.1.0_aarch64.dmg` (5,3 МБ) и `Tauri Studio.app`.
+
+Пакеты собраны **без подписи**; сборка не означает подпись или notarization. В архивы артефактов попадают и промежуточные файлы каталога `bundle` (распакованный AppDir, инструменты linuxdeploy, staging DMG). Android APK/AAB и iOS в CI не собирались.
+
 ## Что не проверялось
 
-- **Нативные сборки пакетов** (`cargo tauri build`, Android APK/AAB, iOS) не запускались: в среде проверки нет Tauri CLI, Android SDK/NDK, Xcode, а для Windows/macOS требуется соответствующая ОС. Поэтому ни один Windows/macOS/Linux/Android/iOS пакет не заявляется как собранный.
-- **`cargo tauri dev` / `cargo tauri build` самой Tauri Studio** не запускались; проверен только `cargo check`.
+- **Локальные нативные сборки** на машине подготовки не запускались (не было Tauri CLI до подготовки CI): десктопные пакеты собраны на GitHub Actions, см. раздел выше.
+- **Android APK/AAB и iOS** не собирались ни локально, ни в CI: нужны Android SDK/NDK и macOS с Xcode и подписью.
+- **`cargo tauri dev` самой Tauri Studio** не запускался; проверены `cargo check` и `tauri build` в CI.
 - **Нативное окно Tauri Studio** (диалоги открытия/сохранения, вызов Rust-команд из UI) не проверялось вживую: визуальные прогоны выполнены в браузере на `http://127.0.0.1:5173/`. Логика Rust-команд проверена чтением кода и `cargo check`, но не интеграционным запуском.
 - **Экспорт подписанного IPA** — по определению выполняется в Xcode и Tauri Studio не имитируется.
 

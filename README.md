@@ -62,6 +62,15 @@ cargo tauri dev
 cargo tauri build
 ```
 
+## Сборка на GitHub (CI)
+
+Репозиторий: <https://github.com/AnskillMer/Tauri-Studio>. В `.github/workflows/` два workflow:
+
+- **`ci.yml`** — на каждый push в `main`, pull request и вручную: `npm ci`, `npm run typecheck`, `npm test`, `npm run build`, а также `cargo check` на Ubuntu 22.04 с зависимостями Tauri.
+- **`build.yml`** — вручную (Actions → Build desktop bundles → Run workflow) или по тегу `v0.1.0`: матрица Linux (deb, rpm, AppImage), Windows (NSIS, MSI) и macOS (APP, DMG). Команда — `npm run tauri build -- --bundles …`, результат загружается артефактами `tauri-studio-0.1.0-<платформа>` со сроком хранения 14 дней.
+
+Пакеты собираются **без подписи**: сертификаты и пароли в репозиторий не добавляются. Для подписи добавьте секреты репозитория и передайте их в шаг сборки. Android (APK/AAB) и iOS требуют отдельных SDK/NDK и Xcode с provisioning profile и в этот workflow не входят; iOS-приложение собирается на macOS, а IPA экспортируется в Xcode.
+
 ## Ограничения
 
 - **Размеры макета.** Компоненты хранятся с абсолютными координатами под размер проекта. Предпросмотр в другом размере (Desktop ↔ Mobile) показывает, как макет помещается в него, и выводит предупреждение: часть компонентов может обрезаться. Автоматической перестройки раскладки нет; стартовый проект создаёт подходящие позиции для выбранной цели.
