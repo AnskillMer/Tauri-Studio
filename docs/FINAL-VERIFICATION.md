@@ -66,14 +66,14 @@
 
 ### Релиз 0.1.0: MPL-2.0, автообновление, проекты в папке
 
-Коммит: `RELEASE_COMMIT_PLACEHOLDER`.
+Коммит: `e0dcd41`.
 
 | Workflow | Run | Результат | Что подтверждено |
 | --- | --- | --- | --- |
-| CI (`ci.yml`, push) | CI_RUN_PLACEHOLDER | PENDING | `npm ci`, `npm run typecheck`, `npm test` (58 тестов), `npm run build`, `cargo check` |
-| Release (`release.yml`, тег `v0.1.0`) | RELEASE_RUN_PLACEHOLDER | PENDING | сборка Linux x64 (deb, rpm, AppImage) и Windows x64 (NSIS, MSI) с подписью updater; публикация GitHub Release из `scripts/publish-release.mjs` |
+| CI (`ci.yml`, push) | [53009231932](https://github.com/AnskillMer/Tauri-Studio/actions/runs/53009231932) | success | `npm ci`, `npm run typecheck`, `npm test` (58 тестов), `npm run build`, `cargo check` |
+| Release (`release.yml`, тег `v0.1.0`) | [53009258828](https://github.com/AnskillMer/Tauri-Studio/actions/runs/53009258828) | success (Linux x64, Windows x64, публикация) | сборка Linux x64 (deb, rpm, AppImage) и Windows x64 (NSIS, MSI) с подписью updater; публикация GitHub Release из `scripts/publish-release.mjs` |
 
-Ожидаемые ассеты релиза: `Tauri-Studio_0.1.0_amd64.AppImage`, `.deb`, `.rpm`, `Tauri-Studio_0.1.0_x64-setup.exe`, `.msi`, их `.sig` и `latest.json`. Проверка доступности: `RELEASE_URL_PLACEHOLDER`.
+Опубликованный релиз: <https://github.com/AnskillMer/Tauri-Studio/releases/tag/v0.1.0> (не черновик и не предрелиз). В нём 11 ассетов: `Tauri-Studio_0.1.0_amd64.AppImage` (85,8 МБ), `Tauri-Studio_0.1.0_amd64.deb` (7,7 МБ), `Tauri-Studio-0.1.0-1.x86_64.rpm` (7,7 МБ), `Tauri-Studio_0.1.0_x64-setup.exe` (5,9 МБ), `Tauri-Studio_0.1.0_x64_en-US.msi` (7,3 МБ), их `.sig` и `latest.json`. Файл `latest.json` доступен по `https://github.com/AnskillMer/Tauri-Studio/releases/latest/download/latest.json`: версия `0.1.0`, 7 ключей платформ, непустые подписи (436–444 байта), заметки на русском и английском языках.
 
 ## Что не проверялось
 
