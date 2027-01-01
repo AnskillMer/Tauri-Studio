@@ -2,7 +2,7 @@
 
 ## Платформы сборки и подписи проектов
 
-Tauri Studio 0.1.1 поддерживает цели **Windows, Linux, Android, macOS и iOS**. Ограничение до 2032 года относится только к самому приложению Tauri Studio: его собственные сборки и релизы (`.github/workflows/build.yml` и `.github/workflows/release.yml`) выходят только для Linux x64 и Windows x64. Сборка и подпись **проектов** под macOS и iOS при этом включены в интерфейсе и в Rust-командах.
+Tauri Studio 0.1.2 поддерживает цели **Windows, Linux, Android, macOS и iOS**. Ограничение до 2032 года относится только к самому приложению Tauri Studio: его собственные сборки и релизы (`.github/workflows/build.yml` и `.github/workflows/release.yml`) выходят только для Linux x64 и Windows x64. Сборка и подпись **проектов** под macOS и iOS при этом включены в интерфейсе и в Rust-командах.
 
 macOS-пакеты (APP/DMG/PKG) собираются только на хосте macOS, iOS (IPA) — только на macOS с Xcode и iOS SDK. При несовпадении хоста `inspect_build_environment`, `verify_signing_setup` и `run_platform_build` возвращают понятную ошибку с требованием подходящей ОС.
 

@@ -11,7 +11,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { APP_LICENSE, APP_REPO, APP_UPDATE_MANIFEST_URL, APP_VERSION } from '../meta';
 
-const NOTES = `# Tauri Studio 0.1.1
+const NOTES = `# Tauri Studio 0.1.2
 
 ## Русский
 
@@ -39,7 +39,7 @@ describe('parseUpdateNotes', () => {
     expect(sections.en).toContain('A bug-fix release.');
     expect(sections.en).toContain('- Fixed layout');
     expect(sections.en).not.toContain('Исправлена вёрстка');
-    expect(sections.other).toContain('# Tauri Studio 0.1.1');
+    expect(sections.other).toContain('# Tauri Studio 0.1.2');
   });
 
   it('распознаёт заголовки Russian/English и не требует обеих частей', () => {
@@ -124,16 +124,16 @@ describe('humanizeUpdateError', () => {
 });
 
 describe('метаданные приложения', () => {
-  it('содержат версию 0.1.1, лицензию MPL-2.0 и репозиторий AnskillMer/Tauri-Studio', () => {
-    expect(APP_VERSION).toBe('0.1.1');
+  it('содержат версию 0.1.2, лицензию MPL-2.0 и репозиторий AnskillMer/Tauri-Studio', () => {
+    expect(APP_VERSION).toBe('0.1.2');
     expect(APP_LICENSE).toBe('MPL-2.0');
     expect(APP_REPO).toBe('AnskillMer/Tauri-Studio');
     expect(APP_UPDATE_MANIFEST_URL).toBe('https://github.com/AnskillMer/Tauri-Studio/releases/latest/download/latest.json');
   });
 });
 
-describe('заметки релиза docs/releases/v0.1.1.md', () => {
-  const notes = readFileSync(resolve(process.cwd(), 'docs/releases/v0.1.1.md'), 'utf8');
+describe('заметки релиза docs/releases/v0.1.2.md', () => {
+  const notes = readFileSync(resolve(process.cwd(), 'docs/releases/v0.1.2.md'), 'utf8');
 
   it('содержат русскую и английскую части и разбираются на блоки', () => {
     const sections = parseUpdateNotes(notes);
