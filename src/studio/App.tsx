@@ -624,10 +624,10 @@ export default function App() {
   return (
     <div className="app" data-theme={preferences.theme} data-density={preferences.density} data-view={ui.view}>
       <header className="topbar">
-        <div className="brand" title="Tauri Studio 0.2.1 — визуальная IDE для Tauri 2">
+        <div className="brand" title="Tauri Studio 0.2.2 — визуальная IDE для Tauri 2">
           <span className="brand-mark"><Sparkles size={16} /></span>
           <span className="brand-name">Tauri <b>Studio</b></span>
-          <span className="version">0.2.1</span>
+          <span className="version">0.2.2</span>
         </div>
 
         <nav className="menubar" aria-label="Главное меню">
@@ -949,8 +949,8 @@ export default function App() {
           }
         >
           <div className="about-body">
-            <p><strong>Tauri Studio 0.2.1</strong> — визуальный конструктор, редактор стилей и логики, генератор React/TSX-кода и менеджер сборки Tauri 2 в одном приложении. Интерфейс работает и в браузере, и в desktop-оболочке Tauri; нативные сборки и диалоги доступны только в desktop-оболочке.</p>
-            <h4>Что входит в версию 0.2.1</h4>
+            <p><strong>Tauri Studio 0.2.2</strong> — визуальный конструктор, редактор стилей и логики, генератор React/TSX-кода и менеджер сборки Tauri 2 в одном приложении. Интерфейс работает и в браузере, и в desktop-оболочке Tauri; нативные сборки и диалоги доступны только в desktop-оболочке.</p>
+            <h4>Что входит в версию 0.2.2</h4>
             <ul>
               <li>Оболочка IDE: меню, вкладки экранов, перетаскиваемые границы панелей, светлая и тёмная темы, контекстные меню по ПКМ на холсте, компонентах и вкладках экранов, модальные окна с удержанием фокуса.</li>
               <li>Палитра команд: 42 команды в 9 категориях, поиск, управление стрелками и Enter, вызов по Ctrl+Shift+P или F1.</li>
