@@ -5,6 +5,7 @@
  */
 import runtimeSource from '../runtime/generatedRuntime.tsx?raw';
 import { normalizeProject, type Project } from './model';
+import { resolveProjectNpmPackages } from './npmPackages';
 
 export interface GeneratedFile {
   /** Path relative to the generated application root. */
@@ -82,6 +83,7 @@ export function generateManifest(project: Project): string {
       variables: project.variables.length,
       logicRules: project.logic.length,
       extensions: project.extensions.map((extension) => `${extension.id}@${extension.version}`),
+      npmPackages: resolveProjectNpmPackages(project).entries.map((entry) => `${entry.name}@${entry.version} (${entry.source})`),
     },
     null,
     2,

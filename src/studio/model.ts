@@ -5,6 +5,8 @@
  * of React and DOM dependencies so it can be reused by tooling and tests.
  */
 
+import { normalizeNpmPackageList, type NpmPackageRequirement } from './npmPackages';
+
 export const APP_VERSION = '0.1.0' as const;
 export const PROJECT_FORMAT = 'tauri-studio' as const;
 
@@ -220,6 +222,8 @@ export interface InstalledExtension {
   installedAt: string;
   checksum: string;
   components: ExtensionComponent[];
+  /** npm packages installed into the generated project by this library. */
+  npmPackages?: NpmPackageRequirement[];
 }
 
 export interface ExtensionComponent {
@@ -274,6 +278,8 @@ export interface Project {
   variables: ProjectVariable[];
   logic: LogicRule[];
   extensions: InstalledExtension[];
+  /** Registry npm packages requested by the user for the generated project. */
+  npmPackages: NpmPackageRequirement[];
 }
 
 /* -------------------------------------------------------------------------- */
@@ -441,6 +447,7 @@ export function createEmptyProject(name = 'Новое приложение', tar
     variables: [{ name: 'counter', type: 'number', initial: 0, description: 'Пример переменной для условия или счётчика' }],
     logic: [],
     extensions: [],
+    npmPackages: [],
   };
 }
 
@@ -1006,6 +1013,13 @@ function normalizeExtension(raw: unknown, index: number): InstalledExtension {
       })),
     };
   });
+  const npmPackages = (() => {
+    try {
+      return normalizeNpmPackageList(raw.npmPackages, `${path}.npmPackages`);
+    } catch (error) {
+      fail(error instanceof Error ? error.message : String(error));
+    }
+  })();
   return {
     id: assertString(raw.id, `${path}.id`, false),
     name: assertString(raw.name, `${path}.name`, false),
@@ -1015,6 +1029,7 @@ function normalizeExtension(raw: unknown, index: number): InstalledExtension {
     installedAt: typeof raw.installedAt === 'string' ? raw.installedAt : new Date().toISOString(),
     checksum: typeof raw.checksum === 'string' ? raw.checksum : '',
     components,
+    ...(npmPackages.length ? { npmPackages } : {}),
   };
 }
 
@@ -1179,6 +1194,13 @@ export function normalizeProject(input: unknown): Project {
   const extensionsRaw = input.extensions === undefined ? [] : input.extensions;
   if (!Array.isArray(extensionsRaw)) fail('extensions: ожидается массив');
   const extensions = extensionsRaw.map((extension, index) => normalizeExtension(extension, index));
+  const npmPackages = (() => {
+    try {
+      return normalizeNpmPackageList(input.npmPackages, 'npmPackages');
+    } catch (error) {
+      fail(error instanceof Error ? error.message : String(error));
+    }
+  })();
 
   const target: DeviceTarget = input.target === 'mobile' ? 'mobile' : 'desktop';
   return {
@@ -1197,6 +1219,7 @@ export function normalizeProject(input: unknown): Project {
     variables,
     logic,
     extensions,
+    npmPackages,
   };
 }
 

@@ -66,6 +66,13 @@ struct BuildFile {
     contents: String,
 }
 
+#[derive(Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct NpmDependency {
+    name: String,
+    version: String,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct BuildRequest {
@@ -85,6 +92,10 @@ struct BuildRequest {
     #[serde(default)]
     clean: bool,
     files: Vec<BuildFile>,
+    #[serde(default)]
+    npm_dependencies: Vec<NpmDependency>,
+    #[serde(default)]
+    npm_imports: Vec<String>,
     signing: Option<BuildSigning>,
 }
 
@@ -1828,31 +1839,115 @@ fn formats_for(target: &str) -> &'static [&'static str] {
     }
 }
 
-fn tauri_cli_package_json() -> &'static str {
-    r#"{
-  "name": "tauri-studio-generated-app",
-  "private": true,
-  "version": "0.0.0",
-  "type": "module",
-  "scripts": {
-    "dev": "vite --host 0.0.0.0",
-    "build": "tsc --noEmit && vite build",
-    "preview": "vite preview"
-  },
-  "dependencies": {
-    "@tauri-apps/api": "^2",
-    "react": "^19.0.0",
-    "react-dom": "^19.0.0"
-  },
-  "devDependencies": {
-    "@types/react": "^19.0.0",
-    "@types/react-dom": "^19.0.0",
-    "@vitejs/plugin-react": "^4.3.4",
-    "typescript": "^5.6.3",
-    "vite": "^6.0.0"
-  }
+/// Registry package name: lowercase letters, digits, dot, dash; optional @scope/name.
+fn valid_npm_package_name(name: &str) -> bool {
+    if name.is_empty() || name.len() > 214 || name.starts_with('.') || name.starts_with('_') || name.contains("..") {
+        return false;
+    }
+    let (scope, rest) = match name.strip_prefix('@') {
+        Some(value) => match value.split_once('/') {
+            Some((scope, rest)) => (Some(scope), rest),
+            None => return false,
+        },
+        None => (None, name),
+    };
+    let valid_segment = |value: &str, allow_upper: bool| -> bool {
+        let mut chars = value.chars();
+        match chars.next() {
+            Some(first) if first.is_ascii_lowercase() || first.is_ascii_digit() => {}
+            _ => return false,
+        }
+        chars.all(|c| {
+            c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.' || c == '_' || c == '-' || (allow_upper && c.is_ascii_uppercase())
+        })
+    };
+    if let Some(scope) = scope {
+        if !valid_segment(scope, false) {
+            return false;
+        }
+    }
+    valid_segment(rest, false)
 }
-"#
+
+/// Version range: only JSON-safe characters accepted by npm ranges (^1.2.3, ~2.0.0, latest, >=1 <2).
+fn valid_npm_version(version: &str) -> bool {
+    let value = version.trim();
+    if value.is_empty() || value.len() > 64 {
+        return false;
+    }
+    let allowed = value
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '*' | '^' | '~' | '<' | '>' | '=' | '|' | '.' | '+' | '-' | ' '));
+    allowed && value.chars().any(|c| c.is_ascii_alphanumeric() || c == '*')
+}
+
+/// Side-effect import specifier: must start with a registry package and stay inside it.
+fn valid_npm_import_specifier(specifier: &str) -> bool {
+    if specifier.is_empty() || specifier.len() > 200 || specifier.contains("..") || specifier.contains("//") {
+        return false;
+    }
+    let allowed = specifier
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '@' | '.' | '_' | '/' | '-'));
+    if !allowed {
+        return false;
+    }
+    let package = if let Some(rest) = specifier.strip_prefix('@') {
+        match rest.split_once('/') {
+            Some((scope, after)) => format!("@{scope}/{}", after.split('/').next().unwrap_or("")),
+            None => return false,
+        }
+    } else {
+        specifier.split('/').next().unwrap_or("").to_string()
+    };
+    valid_npm_package_name(&package) && (specifier == package || specifier.starts_with(&format!("{package}/")))
+}
+
+fn tauri_cli_package_json(app_version: &str, dependencies: &[NpmDependency]) -> Result<String, String> {
+    let mut deps = serde_json::Map::new();
+    for (name, version) in [("react", "^19.0.0"), ("react-dom", "^19.0.0"), ("@tauri-apps/api", "^2")] {
+        deps.insert(name.to_string(), serde_json::Value::String(version.to_string()));
+    }
+    for dependency in dependencies {
+        let name = dependency.name.trim();
+        let version = dependency.version.trim();
+        if !valid_npm_package_name(name) {
+            return Err(format!("Некорректное имя npm-пакета «{name}» в запросе сборки."));
+        }
+        if !valid_npm_version(version) {
+            return Err(format!("Некорректная версия «{version}» для npm-пакета {name}."));
+        }
+        if let Some(core) = deps.get(name) {
+            let core_version = core.as_str().unwrap_or("");
+            if core_version != version {
+                return Err(format!("npm-пакет {name} версии {version} конфликтует с версией ядра {core_version}."));
+            }
+            continue;
+        }
+        deps.insert(name.to_string(), serde_json::Value::String(version.to_string()));
+    }
+    let package = serde_json::json!({
+        "name": "tauri-studio-generated-app",
+        "private": true,
+        "version": app_version,
+        "type": "module",
+        "scripts": {
+            "dev": "vite --host 0.0.0.0",
+            "build": "tsc --noEmit && vite build",
+            "preview": "vite preview"
+        },
+        "dependencies": serde_json::Value::Object(deps),
+        "devDependencies": {
+            "@types/react": "^19.0.0",
+            "@types/react-dom": "^19.0.0",
+            "@vitejs/plugin-react": "^4.3.4",
+            "typescript": "^5.6.3",
+            "vite": "^6.0.0"
+        }
+    });
+    let mut text = serde_json::to_string_pretty(&package).map_err(|e| e.to_string())?;
+    text.push('\n');
+    Ok(text)
 }
 
 fn index_html(title: &str) -> String {
@@ -1887,8 +1982,34 @@ fn tsconfig_json() -> &'static str {
 "#
 }
 
-fn main_tsx() -> &'static str {
-    "import React from 'react';\nimport { createRoot } from 'react-dom/client';\nimport App from './App';\nimport './style.css';\n\ncreateRoot(document.getElementById('root')!).render(\n  <React.StrictMode>\n    <App />\n  </React.StrictMode>,\n);\n"
+fn main_tsx(imports: &[String]) -> Result<String, String> {
+    let mut lines = vec![
+        "import React from 'react';".to_string(),
+        "import { createRoot } from 'react-dom/client';".to_string(),
+    ];
+    let mut seen = std::collections::BTreeSet::new();
+    for specifier in imports {
+        let value = specifier.trim();
+        if value.is_empty() {
+            continue;
+        }
+        if !valid_npm_import_specifier(value) {
+            return Err(format!("Недопустимый путь импорта npm-пакета «{value}» в запросе сборки."));
+        }
+        if seen.insert(value.to_string()) {
+            lines.push(format!("import '{value}';"));
+        }
+    }
+    lines.push("import App from './App';".to_string());
+    lines.push("import './style.css';".to_string());
+    lines.push(String::new());
+    lines.push("createRoot(document.getElementById('root')!).render(".to_string());
+    lines.push("  <React.StrictMode>".to_string());
+    lines.push("    <App />".to_string());
+    lines.push("  </React.StrictMode>,".to_string());
+    lines.push(");".to_string());
+    lines.push(String::new());
+    Ok(lines.join("\n"))
 }
 
 fn base_css() -> &'static str {
@@ -2001,11 +2122,13 @@ fn run_build(request: BuildRequest) -> Result<BuildResult, String> {
     }
 
     /* ------------------------- 1. Generated sources ------------------------- */
-    write_safe_file(&dir, "package.json", &tauri_cli_package_json().replace("0.0.0", &app_version))?;
+    let package_json = tauri_cli_package_json(&app_version, &request.npm_dependencies)?;
+    let main_tsx = main_tsx(&request.npm_imports)?;
+    write_safe_file(&dir, "package.json", &package_json)?;
     write_safe_file(&dir, "index.html", &index_html(&project_name))?;
     write_safe_file(&dir, "vite.config.ts", vite_config_js())?;
     write_safe_file(&dir, "tsconfig.json", tsconfig_json())?;
-    write_safe_file(&dir, "src/main.tsx", main_tsx())?;
+    write_safe_file(&dir, "src/main.tsx", &main_tsx)?;
     write_safe_file(&dir, "src/style.css", base_css())?;
     for file in &request.files {
         write_safe_file(&dir, &file.path, &file.contents)?;
@@ -2014,6 +2137,15 @@ fn run_build(request: BuildRequest) -> Result<BuildResult, String> {
         "\nЗаписаны исходники приложения: {}.\n",
         request.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>().join(", ")
     ));
+    if request.npm_dependencies.is_empty() {
+        log.push_str("npm-пакеты: только ядро (react, react-dom, @tauri-apps/api).\n");
+    } else {
+        log.push_str(&format!(
+            "npm-пакеты: {}.\nИмпорты побочного действия в src/main.tsx: {}.\n",
+            request.npm_dependencies.iter().map(|d| format!("{}@{}", d.name, d.version)).collect::<Vec<_>>().join(", "),
+            if request.npm_imports.is_empty() { "нет".to_string() } else { request.npm_imports.join(", ") }
+        ));
+    }
 
     /* --------------------------- 2. Tauri config ---------------------------- */
     let mut config = serde_json::json!({

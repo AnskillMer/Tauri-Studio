@@ -6,6 +6,7 @@
  */
 import { APP_VERSION, defaultFill, defaultProps, uid, type ExtensionComponent, type InstalledExtension, type NodeProps } from './model';
 import { sha256Hex } from './persistence';
+import { normalizeNpmPackageList, type NpmPackageRequirement } from './npmPackages';
 
 export interface ExtensionPackage {
   id: string;
@@ -18,6 +19,8 @@ export interface ExtensionPackage {
   tags: string[];
   homepage?: string;
   components: ExtensionComponent[];
+  /** npm registry packages this library needs in the generated project. */
+  npmPackages?: NpmPackageRequirement[];
   bundled?: boolean;
 }
 
@@ -211,6 +214,14 @@ export function validateExtensionManifest(raw: unknown, options: ExtensionValida
   if (dependencies !== undefined && (!Array.isArray(dependencies) || dependencies.some((item) => typeof item !== 'string'))) {
     return { ok: false, error: 'dependencies должен быть массивом идентификаторов расширений.' };
   }
+  let npmPackages: NpmPackageRequirement[] = [];
+  if (raw.npmPackages !== undefined) {
+    try {
+      npmPackages = normalizeNpmPackageList(raw.npmPackages, 'npmPackages');
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    }
+  }
   if (!Array.isArray(components) || components.length === 0) return { ok: false, error: 'Расширение должно содержать хотя бы один компонент.' };
   if (components.length > config.maxComponents) return { ok: false, error: `Одно расширение может содержать не более ${config.maxComponents} компонентов.` };
   const kinds = new Set<string>();
@@ -263,6 +274,7 @@ export function validateExtensionManifest(raw: unknown, options: ExtensionValida
       id, name: name.trim(), version, description: typeof description === 'string' ? description : '', author: typeof author === 'string' ? author : 'Неизвестный автор',
       minStudioVersion, dependencies: Array.isArray(dependencies) ? dependencies.map(String) : [], tags: Array.isArray(tags) ? tags.map(String) : [],
       ...(typeof raw.homepage === 'string' ? { homepage: raw.homepage } : {}),
+      ...(npmPackages.length ? { npmPackages } : {}),
       components: cleanedComponents,
     },
   };
@@ -290,13 +302,14 @@ export async function installExtensionPackage(pkg: ExtensionPackage, installed: 
       if (usedKinds.has(component.kind)) return { ok: false, error: `Компонент ${component.kind} уже предоставляется расширением «${usedKinds.get(component.kind)}».` };
     }
   }
-  const manifest = { id: candidate.id, name: candidate.name, version: candidate.version, minStudioVersion: candidate.minStudioVersion, dependencies: candidate.dependencies, components: candidate.components };
+  const manifest = { id: candidate.id, name: candidate.name, version: candidate.version, minStudioVersion: candidate.minStudioVersion, dependencies: candidate.dependencies, npmPackages: candidate.npmPackages ?? [], components: candidate.components };
   const checksum = config.checkChecksum ? await sha256Hex(JSON.stringify(manifest)) : '';
   return {
     ok: true,
     extension: {
       id: candidate.id, name: candidate.name, version: candidate.version, description: candidate.description, author: candidate.author,
       installedAt: new Date().toISOString(), checksum, components: candidate.components,
+      ...(candidate.npmPackages?.length ? { npmPackages: candidate.npmPackages } : {}),
     },
   };
 }

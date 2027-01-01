@@ -8,6 +8,7 @@ import {
   FolderPlus,
   History,
   Monitor,
+  Package,
   Palette,
   Plus,
   Rocket,
@@ -21,6 +22,7 @@ import { createProjectFolderProject, openProjectFile, openProjectFolder, type Re
 import { suggestedProjectFolderName, validateFolderName } from '../folderProject';
 import { confirmDialog } from '../confirm';
 import { newProjectInStore, useStudio } from '../store';
+import { CORE_NPM_PACKAGES, parseNpmPackageInput, resolveProjectNpmPackages } from '../npmPackages';
 import { Badge, Modal, Segmented } from './ui';
 
 interface CreateOptions {
@@ -56,6 +58,11 @@ export default function ProjectCenter() {
   const [notice, setNotice] = useState<{ tone: 'ok' | 'bad' | 'info'; text: string } | null>(null);
   const [folderName, setFolderName] = useState('');
   const [busy, setBusy] = useState(false);
+  const [npmName, setNpmName] = useState('');
+  const [npmVersion, setNpmVersion] = useState('');
+  const [npmImport, setNpmImport] = useState('');
+  const [npmError, setNpmError] = useState<string | null>(null);
+  const npmResolution = useMemo(() => resolveProjectNpmPackages(project), [project]);
 
   const stats = useMemo(() => ({
     screens: project.screens.length,
@@ -65,6 +72,33 @@ export default function ProjectCenter() {
     rules: project.logic.length,
     extensions: project.extensions.length,
   }), [project]);
+
+  function addNpmPackage() {
+    const parsed = parseNpmPackageInput(npmName, npmVersion, npmImport);
+    if (!parsed.ok) {
+      setNpmError(parsed.error);
+      return;
+    }
+    if (project.npmPackages.some((item) => item.name === parsed.requirement.name)) {
+      setNpmError(`Пакет ${parsed.requirement.name} уже добавлен в проект.`);
+      return;
+    }
+    setNpmError(null);
+    mutate((draft) => {
+      if (!draft.npmPackages) draft.npmPackages = [];
+      draft.npmPackages.push(parsed.requirement);
+    });
+    setNpmName('');
+    setNpmVersion('');
+    setNpmImport('');
+  }
+
+  function removeNpmPackage(name: string) {
+    setNpmError(null);
+    mutate((draft) => {
+      draft.npmPackages = (draft.npmPackages ?? []).filter((item) => item.name !== name);
+    });
+  }
 
   const identifierValid = /^[A-Za-z0-9][A-Za-z0-9.-]*\.[A-Za-z0-9.-]+$/.test(project.settings.identifier.trim()) && !/\.\./.test(project.settings.identifier);
   const versionValid = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/.test(project.settings.appVersion.trim());
@@ -374,6 +408,34 @@ export default function ProjectCenter() {
                   {project.screens.map((screen) => <option key={screen.id} value={screen.id}>{screen.type === 'window' ? 'Окно' : 'Экран'}: {screen.name}</option>)}
                 </select>
               </label>
+            </div>
+
+            <div className="pc-npm">
+              <h5><Package size={13} /> npm-библиотеки проекта <span className="meta-count">{npmResolution.dependencies.length}</span></h5>
+              <ul className="pc-npm-list">
+                {npmResolution.entries.map((entry) => (
+                  <li key={entry.name}>
+                    <code>{entry.name}</code>
+                    <span className="pc-npm-version">{entry.version}</span>
+                    {entry.importPath && entry.importPath !== entry.name ? <small>импорт: {entry.importPath}</small> : null}
+                    <small>{entry.source}</small>
+                    {entry.source === 'пакет проекта' ? (
+                      <button type="button" className="btn btn-ghost btn-xs" onClick={() => removeNpmPackage(entry.name)} title="Убрать пакет из проекта"><Trash2 size={12} /></button>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+              {npmResolution.errors.length ? (
+                <div className="field-error" role="alert"><AlertTriangle size={13} /> {npmResolution.errors.map((message) => <span key={message}>{message}</span>)}</div>
+              ) : null}
+              {npmError ? <p className="field-error" role="alert"><AlertTriangle size={13} /> {npmError}</p> : null}
+              <div className="pc-npm-add">
+                <input className="text-input mono" value={npmName} onChange={(event) => setNpmName(event.target.value)} placeholder="имя пакета, например lucide-react" aria-label="Имя npm-пакета" spellCheck={false} />
+                <input className="text-input mono" value={npmVersion} onChange={(event) => setNpmVersion(event.target.value)} placeholder="версия, например ^0.460.0" aria-label="Версия npm-пакета" spellCheck={false} />
+                <input className="text-input mono" value={npmImport} onChange={(event) => setNpmImport(event.target.value)} placeholder="импорт (необязательно), например lucide-react/dist/style.css" aria-label="Путь импорта" spellCheck={false} />
+                <button type="button" className="btn btn-ghost btn-sm" onClick={addNpmPackage}><Plus size={13} /> Добавить</button>
+              </div>
+              <p className="side-hint">Ядро проекта ({CORE_NPM_PACKAGES.map((item) => item.name).join(', ')}) и пакеты подключённых библиотек добавляются автоматически. Ваши пакеты попадают в <code>package.json</code> сгенерированного приложения и ставятся через <code>npm install</code> при сборке, а в <code>src/main.tsx</code> добавляются импорты побочного действия (<code>import '…'</code>) — подходит для CSS и глобальных библиотек. Произвольный код в сгенерированное приложение не вставляется, предпросмотр Studio npm-пакеты не загружает.</p>
             </div>
 
             <div className="pc-screens">

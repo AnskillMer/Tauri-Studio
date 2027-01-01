@@ -70,6 +70,31 @@ describe('расширения и маркетплейс', () => {
     expect(({} as Record<string, unknown>).polluted).toBeUndefined();
   });
 
+  it('принимает npm-пакеты в манифесте, сохраняет их и учитывает в контрольной сумме', async () => {
+    const withNpm = { ...manifest, id: 'test.npm-lib', npmPackages: [{ name: 'lucide-react', version: '^0.460.0', importPath: 'lucide-react/dist/style.css' }] };
+    const validation = validateExtensionManifest(withNpm);
+    if (!validation.ok) throw new Error(validation.error);
+    expect(validation.package.npmPackages).toEqual([{ name: 'lucide-react', version: '^0.460.0', importPath: 'lucide-react/dist/style.css' }]);
+
+    const installed = await installExtensionPackage(validation.package, []);
+    if (!installed.ok) throw new Error(installed.error);
+    expect(installed.extension.npmPackages).toEqual(validation.package.npmPackages);
+
+    const withoutNpm = validateExtensionManifest({ ...manifest, id: 'test.npm-lib' });
+    if (!withoutNpm.ok) throw new Error(withoutNpm.error);
+    const installedWithout = await installExtensionPackage(withoutNpm.package, []);
+    if (!installedWithout.ok) throw new Error(installedWithout.error);
+    expect(installed.extension.checksum).not.toBe(installedWithout.extension.checksum);
+
+    const bad = validateExtensionManifest({ ...manifest, npmPackages: [{ name: '../evil', version: '1.0.0' }] });
+    expect(bad.ok).toBe(false);
+    if (!bad.ok) expect(bad.error).toMatch(/npm-пакет/i);
+
+    const badVersion = validateExtensionManifest({ ...manifest, npmPackages: [{ name: 'react', version: '1.0.0; rm -rf /' }] });
+    expect(badVersion.ok).toBe(false);
+    if (!badVersion.ok) expect(badVersion.error).toMatch(/версия/i);
+  });
+
   it('все расширения встроенного каталога проходят проверку и не конфликтуют между собой', async () => {
     const installed: Awaited<ReturnType<typeof installExtensionPackage>> extends infer R
       ? R extends { ok: true; extension: infer E } ? E[] : never

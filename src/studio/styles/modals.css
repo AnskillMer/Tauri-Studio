@@ -2549,3 +2549,77 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* npm packages of the current project (Project Center) */
+.pc-npm {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pc-npm > h5 {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 2px 0 0;
+  color: var(--text-3);
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.pc-npm-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pc-npm-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+  font-size: 11.5px;
+}
+
+.pc-npm-list code {
+  font-size: 11.5px;
+  color: var(--text);
+}
+
+.pc-npm-version {
+  color: var(--accent-2);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.pc-npm-list small {
+  color: var(--text-3);
+}
+
+.pc-npm-list li .btn {
+  margin-left: auto;
+}
+
+.pc-npm-add {
+  display: grid;
+  grid-template-columns: 1fr 0.8fr 1.2fr auto;
+  gap: 6px;
+}
+
+.pc-npm-add .text-input {
+  min-width: 0;
+}
+
+@media (max-width: 900px) {
+  .pc-npm-add {
+    grid-template-columns: 1fr 1fr;
+  }
+}

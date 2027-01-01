@@ -31,6 +31,7 @@ import { sha256Hex } from '../persistence';
 import { useStudio } from '../store';
 import { Badge, Modal } from './ui';
 import { confirmDialog } from '../confirm';
+import { resolveProjectNpmPackages } from '../npmPackages';
 
 type BuildTarget = 'windows' | 'macos' | 'linux' | 'android' | 'ios';
 
@@ -311,6 +312,7 @@ export default function BuildManager() {
   const windowSize = isMobileTarget ? project.settings.mobile : project.settings.desktop;
   const problems = useMemo(() => diagnoseProject(project), [project]);
   const errorCount = problems.filter((problem) => problem.severity === 'error').length;
+  const npmResolution = useMemo(() => resolveProjectNpmPackages(project), [project]);
 
   const identifierValid = /^[A-Za-z0-9][A-Za-z0-9.-]*\.[A-Za-z0-9.-]+$/.test(project.settings.identifier.trim()) && !/\.\./.test(project.settings.identifier);
   const versionValid = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/.test(project.settings.appVersion.trim());
@@ -463,6 +465,12 @@ export default function BuildManager() {
       setError('Сборка не запущена: версия приложения должна быть в формате SemVer, например 1.0.0.');
       return;
     }
+    if (npmResolution.errors.length) {
+      setError(`Сборка не запущена: конфликт или ошибка npm-пакетов проекта. ${npmResolution.errors.join(' ')}`);
+      setLogText(`Сборка не запускалась: npm-пакеты проекта содержат ошибки.\n${npmResolution.errors.map((message) => `• ${message}`).join('\n')}`);
+      log('error', `Сборка ${TARGET_LABELS[target]} не запущена: ошибки npm-пакетов проекта (${npmResolution.errors.length}).`);
+      return;
+    }
     if (!isTauri()) {
       setError('Нативная сборка недоступна в браузере: у браузерной версии нет доступа к Cargo, Tauri CLI и SDK платформ. Откройте проект в desktop-приложении Tauri Studio и повторите сборку.');
       setLogText('Сборка не запускалась: браузерный режим. Вы можете проверить проект (кнопка «Проверить проект») и скачать сгенерированные исходники во вкладке «Код».');
@@ -474,7 +482,7 @@ export default function BuildManager() {
     setResult(null);
     setSelectedHistoryId(null);
     const startedAt = Date.now();
-    setLogText(`Tauri Studio 0.1.3 · подготовка сборки ${TARGET_LABELS[target]} (${formatInfo.label}, ${debug ? 'debug' : 'release'})…\nПроект «${project.name}» ${project.settings.appVersion} · ${project.settings.identifier}${activeProfile ? `\nПрофиль подписи: ${activeProfile.name}` : '\nПрофиль подписи не выбран — сборка без пользовательской подписи.'}${signingWarnings}\n`);
+    setLogText(`Tauri Studio 0.1.3 · подготовка сборки ${TARGET_LABELS[target]} (${formatInfo.label}, ${debug ? 'debug' : 'release'})…\nПроект «${project.name}» ${project.settings.appVersion} · ${project.settings.identifier}${activeProfile ? `\nПрофиль подписи: ${activeProfile.name}` : '\nПрофиль подписи не выбран — сборка без пользовательской подписи.'}${signingWarnings}\nnpm-пакеты: ${npmResolution.dependencies.map((item) => `${item.name}@${item.version}`).join(', ')}\n`);
     try {
       let signing: SigningPayload | null = activeProfile ? buildSigningPayload(activeProfile) : null;
       if (activeProfile && isPermanentProfile(activeProfile) && !appSettings.signAutoLoadPermanent) {
@@ -522,6 +530,8 @@ export default function BuildManager() {
           debug,
           clean,
           files,
+          npmDependencies: npmResolution.dependencies,
+          npmImports: npmResolution.imports,
           signing,
         },
       });
@@ -574,6 +584,8 @@ export default function BuildManager() {
       ...problems.slice(0, 12).map((problem) => `• [${problem.severity === 'error' ? 'ошибка' : problem.severity === 'warning' ? 'предупреждение' : 'совет'}] ${problem.message}`),
       problems.length > 12 ? `…и ещё ${problems.length - 12}.` : '',
       `Файлы для сборки: ${generateAppFiles(project, isMobileTarget ? 'mobile' : 'desktop').map((file) => file.path).join(', ')}.`,
+      `npm-пакеты (${npmResolution.dependencies.length}): ${npmResolution.dependencies.map((item) => `${item.name}@${item.version}`).join(', ')}.`,
+      ...npmResolution.errors.map((message) => `• [ошибка npm] ${message}`),
     ].filter(Boolean);
     setLogText(lines.join('\n'));
     setLogOpen(true);
@@ -711,6 +723,8 @@ export default function BuildManager() {
             <div className="build-facts">
               <span><Box size={13} /> Окно приложения: {windowSize.width} × {windowSize.height} px ({isMobileTarget ? 'Mobile' : 'Desktop'})</span>
               <span><FileArchive size={13} /> Файлы: src/App.tsx, src/runtime.tsx + конфигурация Tauri 2</span>
+              <span><Package size={13} /> npm-пакеты: {npmResolution.dependencies.length} ({npmResolution.dependencies.map((item) => item.name).join(', ')})</span>
+              {npmResolution.errors.length ? <span className="is-warn"><AlertTriangle size={13} /> Ошибки npm-пакетов: {npmResolution.errors.length} — сборка заблокирована до исправления</span> : null}
               {clean ? <span className="is-warn"><Trash2 size={13} /> Перед сборкой будет очищена папка target/dist/gen в папке сборки</span> : <span><RefreshCw size={13} /> Инкрементальная сборка: повторные сборки быстрее</span>}
             </div>
             <div className="check-row">
