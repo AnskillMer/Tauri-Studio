@@ -40,6 +40,7 @@ import {
   Undo2,
   Workflow,
   X,
+  Library,
 } from 'lucide-react';
 import { clamp, deviceSize, type DeviceTarget } from './model';
 import { generateAppFiles, generateProjectJson } from './generator';
@@ -62,6 +63,7 @@ import BottomPanel from './components/BottomPanel';
 import PreviewModal, { PreviewStage } from './components/PreviewModal';
 import BuildManager from './components/BuildManager';
 import ExtensionsManager from './components/ExtensionsManager';
+import CatalogModal from '../catalog/ui/CatalogModal';
 import ProjectCenter from './components/ProjectCenter';
 import ShortcutsModal from './components/ShortcutsModal';
 import BeginnerGuide from './components/BeginnerGuide';
@@ -571,6 +573,7 @@ export default function App() {
       items: [
         { label: 'Настройки проекта…', icon: <Settings2 size={14} />, onSelect: () => setUI({ projectCenterOpen: true }) },
         { label: 'Расширения…', icon: <Puzzle size={14} />, onSelect: () => setUI({ extensionsOpen: true }) },
+        { label: 'Каталог…', icon: <Library size={14} />, onSelect: () => setUI({ catalogOpen: true }) },
         { separator: true },
         { label: 'Новый экран', icon: <Plus size={14} />, onSelect: () => addScreenFromMenu('screen') },
         { label: 'Новое окно', icon: <AppWindow size={14} />, onSelect: () => addScreenFromMenu('window') },
@@ -621,10 +624,10 @@ export default function App() {
   return (
     <div className="app" data-theme={preferences.theme} data-density={preferences.density} data-view={ui.view}>
       <header className="topbar">
-        <div className="brand" title="Tauri Studio 0.2.0 — визуальная IDE для Tauri 2">
+        <div className="brand" title="Tauri Studio 0.2.1 — визуальная IDE для Tauri 2">
           <span className="brand-mark"><Sparkles size={16} /></span>
           <span className="brand-name">Tauri <b>Studio</b></span>
-          <span className="version">0.2.0</span>
+          <span className="version">0.2.1</span>
         </div>
 
         <nav className="menubar" aria-label="Главное меню">
@@ -683,6 +686,7 @@ export default function App() {
             <kbd>{MOD} K</kbd>
           </button>
           <IconButton icon={<Terminal size={15} />} title={`Палитра команд (${MOD}+Shift+P или F1)`} active={ui.commandPaletteOpen} onClick={() => setUI({ commandPaletteOpen: true })} />
+          <IconButton icon={<Library size={15} />} title="Каталог пакетов и компонентов" active={ui.catalogOpen} onClick={() => setUI({ catalogOpen: true })} />
           <span className="top-separator" />
           <IconButton icon={<Undo2 size={16} />} title={`Отменить (${MOD}+Z)`} onClick={() => actions().undo()} disabled={!canUndo} />
           <IconButton icon={<Redo2 size={16} />} title={`Повторить (${MOD}+Shift+Z)`} onClick={() => actions().redo()} disabled={!canRedo} />
@@ -912,6 +916,7 @@ export default function App() {
 
       {ui.projectCenterOpen ? <ProjectCenter /> : null}
       {ui.extensionsOpen ? <ExtensionsManager /> : null}
+      {ui.catalogOpen ? <CatalogModal /> : null}
       {ui.buildOpen ? <BuildManager /> : null}
       {ui.signingOpen ? <SigningManager /> : null}
       {ui.shortcutsOpen ? <ShortcutsModal /> : null}
@@ -944,14 +949,15 @@ export default function App() {
           }
         >
           <div className="about-body">
-            <p><strong>Tauri Studio 0.2.0</strong> — визуальный конструктор, редактор стилей и логики, генератор React/TSX-кода и менеджер сборки Tauri 2 в одном приложении. Интерфейс работает и в браузере, и в desktop-оболочке Tauri; нативные сборки и диалоги доступны только в desktop-оболочке.</p>
-            <h4>Что входит в версию 0.2.0</h4>
+            <p><strong>Tauri Studio 0.2.1</strong> — визуальный конструктор, редактор стилей и логики, генератор React/TSX-кода и менеджер сборки Tauri 2 в одном приложении. Интерфейс работает и в браузере, и в desktop-оболочке Tauri; нативные сборки и диалоги доступны только в desktop-оболочке.</p>
+            <h4>Что входит в версию 0.2.1</h4>
             <ul>
               <li>Оболочка IDE: меню, вкладки экранов, перетаскиваемые границы панелей, светлая и тёмная темы, контекстные меню по ПКМ на холсте, компонентах и вкладках экранов, модальные окна с удержанием фокуса.</li>
-              <li>Палитра команд: 41 команда в 9 категориях, поиск, управление стрелками и Enter, вызов по Ctrl+Shift+P или F1.</li>
+              <li>Палитра команд: 42 команды в 9 категориях, поиск, управление стрелками и Enter, вызов по Ctrl+Shift+P или F1.</li>
               <li>Настройки: 70 параметров в 10 разделах — интерфейс, рабочая область, холст, код, предпросмотр, файлы, журналы, сборка, подпись и расширения.</li>
               <li>Визуальный конструктор: перетаскивание, изменение размера, поворот, направляющие и привязки, слои и иерархия, группы, отмена и повтор, масштаб, выравнивание и распределение выделения.</li>
               <li>Библиотека компонентов и расширения: встроенные компоненты, локальный каталог и импорт проверенных JSON-манифестов.</li>
+              <li>Единый каталог: реальный поиск по npm Registry, crates.io, плагинам и возможностям Tauri 2 и GitHub; разделы «Пакеты», «Компоненты» через адаптеры, «Интеграции», «Установленные», «Обновления», «Избранное», «История». План установки с командами, файлами, зависимостями, разрешениями и совместимостью; реальная установка npm/Cargo в desktop-оболочке; проверка лицензий, источников, признаков подмены и уязвимостей через OSV (без полного аудита кода); офлайн-кэш и пользовательские адаптеры компонентов.</li>
               <li>Редактор стилей и инспектор: заливки и градиенты с цветовыми точками, границы, тени, свечение, размытие, типографика, независимые радиусы.</li>
               <li>Визуальная логика: классические правила и блочный граф из соединённых блоков «Событие → Условие → Действие» с ветвлением «Истина/Ложь», проверкой циклов и недостижимых ветвей; события, условия, действия, переменные, математика, таймеры, переходы между экранами.</li>
               <li>Проекты: создание, открытие, сохранение, автосохранение и восстановление, экраны, окна, ресурсы.</li>
@@ -965,7 +971,7 @@ export default function App() {
               <li>Само приложение Tauri Studio не выпускается для macOS и iOS до 2032 года, но сборка и подпись проектов под macOS и iOS доступны на подходящем хосте (macOS; для iOS — macOS с Xcode).</li>
               <li>Сборка Windows-пакетов возможна только на Windows, macOS — на macOS, iOS — на macOS с Xcode, Android — при установленных Android SDK, NDK и JDK, Linux — на Linux.</li>
               <li>Подписи: используются только ваши сертификаты и keystore; пароли не записываются в проект. Для Android можно один раз создать постоянный ключ в папке данных Tauri Studio — он переиспользуется во всех релизах, чтобы обновления имели ту же подпись.</li>
-              <li>Маркетплейс расширений — локальный каталог и импорт манифестов; удалённого реестра нет.</li>
+              <li>Маркетплейс расширений — локальный каталог и импорт манифестов; удалённого реестра нет. Единый каталог использует публичные API npm, crates.io, OSV и GitHub (без токена GitHub ограничивает частоту запросов); установка пакетов и крейтов доступна только в desktop-оболочке. Проверка безопасности основана на метаданных и известных уязвимостях OSV, код пакетов не скачивается и не исполняется при просмотре. Внешние компоненты адаптеров (Recharts) в предпросмотре Studio показывают заглушку и рендерятся после сборки.</li>
               <li>Автообновление работает в настольной версии (Windows — установщик NSIS, Linux — AppImage): при запуске Tauri Studio проверяет последний релиз на GitHub. В браузере и для пакетов .deb/.rpm обновление не выполняется.</li>
             </ul>
             <h4>Лицензия и исходный код</h4>

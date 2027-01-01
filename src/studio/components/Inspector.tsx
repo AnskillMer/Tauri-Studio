@@ -38,7 +38,7 @@ import {
 } from '../model';
 import { getComponentDef, type ComponentDefinition, type FieldDef } from '../registry';
 import { useSelectedNode, useStudio } from '../store';
-import { fillToCss } from '../../runtime/generatedRuntime';
+import { fillToCss, lucideIconFor, lucideIconNames, resolveLucideIconName } from '../../runtime/generatedRuntime';
 import { Badge, IconButton, Tip } from './ui';
 
 const DEFAULTS = defaultProps();
@@ -220,6 +220,61 @@ function InspectorSectionView({ section, filter }: { section: InspectorSection; 
 /*  Content fields from the component registry / extensions                   */
 /* -------------------------------------------------------------------------- */
 
+const LUCIDE_ICON_NAMES = lucideIconNames();
+const ICON_PICKER_LIMIT = 96;
+
+/** Search and click-to-pick control over the full lucide-react icon set. */
+function IconPickerControl({ value, onChange, label }: { value: string; onChange: (next: string) => void; label: string }) {
+  const [query, setQuery] = useState('');
+  const resolvedName = resolveLucideIconName(value);
+  const Current = lucideIconFor(resolvedName);
+  const matches = useMemo(() => {
+    const needle = query.trim().toLowerCase().replace(/[\s_-]+/g, '');
+    const source = needle ? LUCIDE_ICON_NAMES.filter((name) => name.toLowerCase().replace(/[\s_-]+/g, '').includes(needle)) : LUCIDE_ICON_NAMES;
+    return source.slice(0, ICON_PICKER_LIMIT);
+  }, [query]);
+  return (
+    <div className="icon-picker">
+      <div className="icon-picker-current">
+        <span className="icon-picker-preview" aria-hidden="true">
+          {Current ? <Current size={20} strokeWidth={1.8} /> : <span>✦</span>}
+        </span>
+        <TextInput value={value} onChange={onChange} placeholder="Rocket, ArrowRight или arrow-right" mono ariaLabel={label} />
+      </div>
+      {value.trim() && !resolvedName ? (
+        <p className="field-error">Иконка «{value}» не найдена в Lucide — показывается запасной символ.</p>
+      ) : null}
+      <input
+        className="text-input icon-picker-search"
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+        placeholder={`Поиск по ${LUCIDE_ICON_NAMES.length} иконкам Lucide…`}
+        aria-label="Поиск иконки Lucide"
+        spellCheck={false}
+      />
+      <div className="icon-picker-grid" role="listbox" aria-label="Иконки Lucide">
+        {matches.map((name) => {
+          const Icon = lucideIconFor(name);
+          return (
+            <button
+              key={name}
+              type="button"
+              role="option"
+              aria-selected={resolvedName === name}
+              className={`icon-picker-cell ${resolvedName === name ? 'is-active' : ''}`}
+              title={name}
+              onClick={() => onChange(name)}
+            >
+              {Icon ? <Icon size={16} strokeWidth={1.8} aria-hidden="true" /> : null}
+            </button>
+          );
+        })}
+        {matches.length === 0 ? <span className="icon-picker-empty">Ничего не найдено</span> : null}
+      </div>
+    </div>
+  );
+}
+
 function ContentFieldControl({ node, field, definition }: { node: SceneNode; field: FieldDef; definition: ComponentDefinition }) {
   const updateNodeProps = useStudio((state) => state.updateNodeProps);
   const mutate = useStudio((state) => state.mutate);
@@ -246,6 +301,10 @@ function ContentFieldControl({ node, field, definition }: { node: SceneNode; fie
       }
     });
   };
+
+  if (field.key === 'iconName') {
+    return <IconPickerControl value={String(value ?? '')} onChange={setValue} label={field.label} />;
+  }
 
   switch (field.type) {
     case 'text':

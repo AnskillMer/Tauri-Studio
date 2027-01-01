@@ -1,5 +1,5 @@
 /** Сведения о приложении, общие для интерфейса, обновлений и документов. */
-export const APP_VERSION = '0.2.0';
+export const APP_VERSION = '0.2.1';
 export const APP_REPO = 'AnskillMer/Tauri-Studio';
 export const APP_REPO_URL = `https://github.com/${APP_REPO}`;
 export const APP_RELEASES_URL = `${APP_REPO_URL}/releases`;

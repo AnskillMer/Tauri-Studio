@@ -272,6 +272,24 @@ export interface ExtensionComponent {
   defaults: Partial<NodeProps>;
   fields: ExtensionField[];
   keywords?: string[];
+  /** Адаптер каталога, через который установлен компонент (если есть). */
+  adapterId?: string;
+  /** npm-пакет библиотеки для внешнего рендера компонента. */
+  adapterPackage?: string;
+  /** Имя экспорта библиотеки (например RechartsAreaChart). */
+  adapterExport?: string;
+  /** Встроенный генератор обёртки внешнего компонента. */
+  adapterRenderer?: string;
+}
+
+/** Зависимость Rust-крейта, устанавливаемая каталогом в Cargo.toml. */
+export interface CargoDependency {
+  name: string;
+  version: string;
+  features?: string[];
+  permissions?: string[];
+  /** Модуль инициализации плагина Tauri, например tauri_plugin_fs. */
+  pluginInit?: string;
 }
 
 export interface ExtensionField {
@@ -314,6 +332,8 @@ export interface Project {
   extensions: InstalledExtension[];
   /** Registry npm packages requested by the user for the generated project. */
   npmPackages: NpmPackageRequirement[];
+  /** Rust-крейты и Tauri-плагины, добавленные в Cargo.toml через каталог. */
+  cargoDependencies: CargoDependency[];
 }
 
 /* -------------------------------------------------------------------------- */
@@ -483,6 +503,7 @@ export function createEmptyProject(name = 'Новое приложение', tar
     logicGraph: { nodes: [], wires: [] },
     extensions: [],
     npmPackages: [],
+    cargoDependencies: [],
   };
 }
 
@@ -1168,6 +1189,11 @@ function normalizeExtension(raw: unknown, index: number): InstalledExtension {
   const components: ExtensionComponent[] = componentsRaw.map((item, componentIndex) => {
     if (!isRecord(item)) fail(`${path}.components[${componentIndex}]: повреждённое описание компонента`);
     const fieldsRaw = Array.isArray(item.fields) ? item.fields : [];
+    const adapterFields: Partial<ExtensionComponent> = {};
+    if (typeof item.adapterId === 'string' && /^[a-z0-9][a-z0-9._-]{1,79}$/i.test(item.adapterId)) adapterFields.adapterId = item.adapterId;
+    if (typeof item.adapterPackage === 'string' && /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/i.test(item.adapterPackage)) adapterFields.adapterPackage = item.adapterPackage;
+    if (typeof item.adapterExport === 'string' && /^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(item.adapterExport)) adapterFields.adapterExport = item.adapterExport;
+    if (typeof item.adapterRenderer === 'string' && /^[a-z0-9-]{1,32}$/.test(item.adapterRenderer)) adapterFields.adapterRenderer = item.adapterRenderer;
     return {
       kind: assertString(item.kind, `${path}.components[${componentIndex}].kind`, false),
       label: assertString(item.label, `${path}.components[${componentIndex}].label`, false),
@@ -1177,6 +1203,9 @@ function normalizeExtension(raw: unknown, index: number): InstalledExtension {
       glyph: typeof item.glyph === 'string' ? item.glyph : '◈',
       defaultSize: Array.isArray(item.defaultSize) && item.defaultSize.length === 2 ? [Number(item.defaultSize[0]) || 180, Number(item.defaultSize[1]) || 48] : [180, 48],
       baseKind: typeof item.baseKind === 'string' ? item.baseKind : 'Container',
+      ...(item.container === true ? { container: true } : {}),
+      ...(Array.isArray(item.keywords) ? { keywords: item.keywords.map(String) } : {}),
+      ...adapterFields,
       defaults: isRecord(item.defaults) ? (item.defaults as Partial<NodeProps>) : {},
       fields: fieldsRaw.filter(isRecord).map((field) => ({
         key: String(field.key ?? ''),
@@ -1372,6 +1401,7 @@ export function normalizeProject(input: unknown): Project {
       fail(error instanceof Error ? error.message : String(error));
     }
   })();
+  const cargoDependencies = normalizeCargoDependencyList(input.cargoDependencies, 'cargoDependencies');
 
   const target: DeviceTarget = input.target === 'mobile' ? 'mobile' : 'desktop';
   return {
@@ -1392,7 +1422,64 @@ export function normalizeProject(input: unknown): Project {
     logicGraph,
     extensions,
     npmPackages,
+    cargoDependencies,
   };
+}
+
+const CARGO_NAME_RE = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
+const CARGO_VERSION_RE = /^[A-Za-z0-9*^~<>=|.,+ -]{1,64}$/;
+const CRATE_FEATURE_RE = /^[A-Za-z0-9_-]{1,64}$/;
+const PLUGIN_PERMISSION_RE = /^[A-Za-z0-9_:-]{1,120}$/;
+
+/** Валидирует одну запись Cargo-зависимости (также используется каталогом). */
+export function validateCargoDependency(raw: unknown, path = 'cargoDependencies'): CargoDependency {
+  if (!isRecord(raw)) fail(`${path}: ожидается объект { name, version }`);
+  const name = typeof raw.name === 'string' ? raw.name.trim() : '';
+  if (!CARGO_NAME_RE.test(name)) fail(`${path}: некорректное имя крейта «${name}»`);
+  const version = typeof raw.version === 'string' ? raw.version.trim() : '';
+  if (!version || version.length > 64 || !CARGO_VERSION_RE.test(version) || !/[A-Za-z0-9*]/.test(version)) {
+    fail(`${path}: некорректная версия «${version}» для крейта ${name} (примеры: 2, ^1.0, 0.12)`);
+  }
+  const features = raw.features === undefined ? [] : raw.features;
+  if (!Array.isArray(features) || features.length > 32) fail(`${path}.features: ожидается массив до 32 элементов`);
+  const cleanFeatures = features.map((item, index) => {
+    const value = String(item).trim();
+    if (!CRATE_FEATURE_RE.test(value)) fail(`${path}.features[${index}]: некорректное имя feature «${value}»`);
+    return value;
+  });
+  const permissions = raw.permissions === undefined ? [] : raw.permissions;
+  if (!Array.isArray(permissions) || permissions.length > 32) fail(`${path}.permissions: ожидается массив до 32 элементов`);
+  const cleanPermissions = permissions.map((item, index) => {
+    const value = String(item).trim();
+    if (!PLUGIN_PERMISSION_RE.test(value)) fail(`${path}.permissions[${index}]: некорректное разрешение «${value}»`);
+    return value;
+  });
+  const pluginInit = raw.pluginInit === undefined || raw.pluginInit === '' ? undefined : String(raw.pluginInit);
+  if (pluginInit !== undefined && !/^[a-z_][a-z0-9_]*$/.test(pluginInit)) {
+    fail(`${path}.pluginInit: ожидается идентификатор модуля вида tauri_plugin_fs`);
+  }
+  return {
+    name,
+    version,
+    ...(cleanFeatures.length ? { features: [...new Set(cleanFeatures)] } : {}),
+    ...(cleanPermissions.length ? { permissions: [...new Set(cleanPermissions)] } : {}),
+    ...(pluginInit ? { pluginInit } : {}),
+  };
+}
+
+export function normalizeCargoDependencyList(raw: unknown, path = 'cargoDependencies'): CargoDependency[] {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw)) fail(`${path}: ожидается массив Rust-зависимостей`);
+  if (raw.length > 64) fail(`${path}: не более 64 Rust-зависимостей на проект`);
+  const seen = new Set<string>();
+  const result: CargoDependency[] = [];
+  for (const [index, item] of raw.entries()) {
+    const dependency = validateCargoDependency(item, `${path}[${index}]`);
+    if (seen.has(dependency.name)) fail(`${path}: крейт ${dependency.name} указан дважды`);
+    seen.add(dependency.name);
+    result.push(dependency);
+  }
+  return result;
 }
 
 /** Validate already typed project data (e.g. before saving or building). */

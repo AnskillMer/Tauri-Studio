@@ -1,5 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-//! Native backend of Tauri Studio 0.2.0.
+//! Native backend of Tauri Studio 0.2.1.
 //!
 //! Commands:
 //! * `read_text_file` / `write_text_file` — project files for the save/open flow.
@@ -22,6 +22,8 @@ use tauri::Manager;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::time::Instant;
+
+mod catalog;
 
 const MAX_TEXT_FILE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_ARTIFACTS: usize = 80;
@@ -73,6 +75,20 @@ struct NpmDependency {
     version: String,
 }
 
+#[derive(Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct CargoDependency {
+    name: String,
+    #[serde(default)]
+    version: String,
+    #[serde(default)]
+    features: Vec<String>,
+    #[serde(default)]
+    permissions: Vec<String>,
+    #[serde(default)]
+    plugin_init: Option<String>,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct BuildRequest {
@@ -96,6 +112,8 @@ struct BuildRequest {
     npm_dependencies: Vec<NpmDependency>,
     #[serde(default)]
     npm_imports: Vec<String>,
+    #[serde(default)]
+    cargo_dependencies: Vec<CargoDependency>,
     signing: Option<BuildSigning>,
 }
 
@@ -1905,7 +1923,13 @@ fn valid_npm_import_specifier(specifier: &str) -> bool {
 
 fn tauri_cli_package_json(app_version: &str, dependencies: &[NpmDependency]) -> Result<String, String> {
     let mut deps = serde_json::Map::new();
-    for (name, version) in [("react", "^19.0.0"), ("react-dom", "^19.0.0"), ("@tauri-apps/api", "^2")] {
+    for (name, version) in [
+        ("react", "^19.0.0"),
+        ("react-dom", "^19.0.0"),
+        ("@tauri-apps/api", "^2"),
+        // The generated runtime renders the built-in Icon component with lucide-react.
+        ("lucide-react", "^0.468.0"),
+    ] {
         deps.insert(name.to_string(), serde_json::Value::String(version.to_string()));
     }
     for dependency in dependencies {
@@ -1916,6 +1940,11 @@ fn tauri_cli_package_json(app_version: &str, dependencies: &[NpmDependency]) -> 
         }
         if !valid_npm_version(version) {
             return Err(format!("Некорректная версия «{version}» для npm-пакета {name}."));
+        }
+        if name == "lucide-react" {
+            // A version pinned by the project or an extension wins over the runtime default.
+            deps.insert(name.to_string(), serde_json::Value::String(version.to_string()));
+            continue;
         }
         if let Some(core) = deps.get(name) {
             let core_version = core.as_str().unwrap_or("");
@@ -2016,12 +2045,102 @@ fn base_css() -> &'static str {
     "*, *::before, *::after { box-sizing: border-box; }\nhtml, body, #root { margin: 0; width: 100%; height: 100%; overflow: hidden; }\nbody { font-family: Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; background: #080b14; -webkit-font-smoothing: antialiased; }\nbutton, input, select, textarea { font: inherit; color: inherit; }\n"
 }
 
-fn build_cargo_toml() -> String {
-    format!(
+fn valid_crate_dependency_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    match chars.next() {
+        Some(first) if first.is_ascii_alphabetic() => {}
+        _ => return false,
+    }
+    name.len() <= 64 && chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+fn valid_cargo_feature(feature: &str) -> bool {
+    !feature.is_empty()
+        && feature.len() <= 64
+        && feature
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '+' | '.' | '/'))
+}
+
+fn valid_plugin_init(name: &str) -> bool {
+    name.starts_with("tauri_plugin_")
+        && name.len() <= 80
+        && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+}
+
+fn valid_capability_permission(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 80
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '-' | ':'))
+}
+
+fn build_cargo_toml(dependencies: &[CargoDependency]) -> Result<String, String> {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut extra_lines: Vec<String> = Vec::new();
+    for dependency in dependencies {
+        let name = dependency.name.trim();
+        if !valid_crate_dependency_name(name) {
+            return Err(format!("Некорректное имя Rust-крейта «{name}» в запросе сборки."));
+        }
+        if ["tauri", "serde", "serde_json", "tauri-build"].contains(&name) {
+            return Err(format!("Крейт {name} входит в ядро сгенерированного приложения и не может быть переопределён каталогом."));
+        }
+        if !seen.insert(name.to_string()) {
+            return Err(format!("Крейт {name} указан в зависимостях дважды."));
+        }
+        let version = dependency.version.trim();
+        if version.is_empty() || !valid_npm_version(version) {
+            return Err(format!("Некорректная версия «{version}» для крейта {name}."));
+        }
+        let mut features: Vec<String> = Vec::new();
+        for feature in &dependency.features {
+            let value = feature.trim();
+            if value.is_empty() {
+                continue;
+            }
+            if !valid_cargo_feature(value) {
+                return Err(format!("Некорректное имя feature «{value}» для крейта {name}."));
+            }
+            if !features.contains(&value.to_string()) {
+                features.push(value.to_string());
+            }
+        }
+        if let Some(plugin_init) = dependency.plugin_init.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+            if !valid_plugin_init(plugin_init) {
+                return Err(format!("Некорректное имя инициализации плагина «{plugin_init}» для крейта {name}."));
+            }
+        }
+        for permission in &dependency.permissions {
+            let value = permission.trim();
+            if value.is_empty() {
+                continue;
+            }
+            if !valid_capability_permission(value) {
+                return Err(format!("Некорректное имя разрешения Tauri «{value}» для крейта {name}."));
+            }
+        }
+        let features_part = if features.is_empty() {
+            String::new()
+        } else {
+            format!(
+                ", features = [{}]",
+                features.iter().map(|value| format!("\"{value}\"")).collect::<Vec<_>>().join(", ")
+            )
+        };
+        extra_lines.push(format!("{name} = {{ version = \"{version}\"{features_part} }}"));
+    }
+    let mut deps_block = String::from("tauri = { version = \"2\", features = [] }\nserde = { version = \"1\", features = [\"derive\"] }\nserde_json = \"1\"\n");
+    for line in extra_lines {
+        deps_block.push_str(&line);
+        deps_block.push('\n');
+    }
+    Ok(format!(
         r#"[package]
 name = "tauri-studio-app"
 version = "{version}"
-description = "Generated by Tauri Studio 0.2.0"
+description = "Generated by Tauri Studio 0.2.1"
 authors = ["Tauri Studio"]
 edition = "2021"
 
@@ -2033,19 +2152,66 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = {{ version = "2", features = [] }}
 
 [dependencies]
-tauri = {{ version = "2", features = [] }}
-serde = {{ version = "1", features = ["derive"] }}
-serde_json = "1"
-
+{deps_block}
 [features]
 custom-protocol = ["tauri/custom-protocol"]
 "#,
-        version = "0.1.0"
-    )
+        version = "0.1.0",
+        deps_block = deps_block
+    ))
 }
 
-fn build_lib_rs() -> &'static str {
-    "#[cfg_attr(mobile, tauri::mobile_entry_point)]\npub fn run() {\n    tauri::Builder::default()\n        .run(tauri::generate_context!())\n        .expect(\"error while running Tauri application\");\n}\n"
+fn build_lib_rs(plugin_inits: &[String]) -> Result<String, String> {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut lines: Vec<String> = vec![
+        "#[cfg_attr(mobile, tauri::mobile_entry_point)]".to_string(),
+        "pub fn run() {".to_string(),
+        "    tauri::Builder::default()".to_string(),
+    ];
+    for plugin in plugin_inits {
+        let name = plugin.trim();
+        if name.is_empty() {
+            continue;
+        }
+        if !valid_plugin_init(name) {
+            return Err(format!("Некорректное имя инициализации плагина «{name}»."));
+        }
+        if !seen.insert(name.to_string()) {
+            continue;
+        }
+        lines.push(format!("        .plugin({name}::init())"));
+    }
+    lines.push("        .run(tauri::generate_context!())".to_string());
+    lines.push("        .expect(\"error while running Tauri application\");".to_string());
+    lines.push("}".to_string());
+    lines.push(String::new());
+    Ok(lines.join("\n"))
+}
+
+fn build_capabilities_json(permissions: &[String]) -> Result<String, String> {
+    let mut list: Vec<String> = vec!["core:default".to_string()];
+    for permission in permissions {
+        let value = permission.trim();
+        if value.is_empty() {
+            continue;
+        }
+        if !valid_capability_permission(value) {
+            return Err(format!("Некорректное имя разрешения Tauri «{value}»."));
+        }
+        if !list.iter().any(|entry| entry == value) {
+            list.push(value.to_string());
+        }
+    }
+    let value = serde_json::json!({
+        "$schema": "../gen/schemas/desktop-schema.json",
+        "identifier": "default",
+        "description": "Capabilities generated by Tauri Studio catalog",
+        "windows": ["main"],
+        "permissions": list
+    });
+    let mut text = serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?;
+    text.push('\n');
+    Ok(text)
 }
 
 fn build_main_rs() -> &'static str {
@@ -2102,7 +2268,7 @@ fn run_build(request: BuildRequest) -> Result<BuildResult, String> {
     let incremental = dir.join("src-tauri").join("Cargo.toml").is_file();
     let mut log = String::new();
     log.push_str(&format!(
-        "Tauri Studio 0.2.0 · менеджер сборки\nПриложение: {project_name} ({identifier}) версии {app_version}\nЦель: {target} · формат: {format} · профиль: {} · хост: {host}\nПапка сборки: {}\nРежим: {}\n",
+        "Tauri Studio 0.2.1 · менеджер сборки\nПриложение: {project_name} ({identifier}) версии {app_version}\nЦель: {target} · формат: {format} · профиль: {} · хост: {host}\nПапка сборки: {}\nРежим: {}\n",
         if request.debug { "debug" } else { "release" },
         dir.display(),
         if incremental { "повторная сборка в существующей папке" } else { "первичная генерация проекта" }
@@ -2138,7 +2304,7 @@ fn run_build(request: BuildRequest) -> Result<BuildResult, String> {
         request.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>().join(", ")
     ));
     if request.npm_dependencies.is_empty() {
-        log.push_str("npm-пакеты: только ядро (react, react-dom, @tauri-apps/api).\n");
+        log.push_str("npm-пакеты: только ядро (react, react-dom, @tauri-apps/api, lucide-react).\n");
     } else {
         log.push_str(&format!(
             "npm-пакеты: {}.\nИмпорты побочного действия в src/main.tsx: {}.\n",
@@ -2195,11 +2361,38 @@ fn run_build(request: BuildRequest) -> Result<BuildResult, String> {
             }
         }
     }
+    let cargo_toml = build_cargo_toml(&request.cargo_dependencies)?;
+    let plugin_inits: Vec<String> = request
+        .cargo_dependencies
+        .iter()
+        .filter_map(|dependency| dependency.plugin_init.clone())
+        .collect();
+    let lib_rs = build_lib_rs(&plugin_inits)?;
+    let permissions: Vec<String> = request
+        .cargo_dependencies
+        .iter()
+        .flat_map(|dependency| dependency.permissions.clone())
+        .collect();
+    let capabilities_json = build_capabilities_json(&permissions)?;
     write_safe_file(&dir, "src-tauri/tauri.conf.json", &serde_json::to_string_pretty(&config).map_err(|e| e.to_string())?)?;
-    write_safe_file(&dir, "src-tauri/Cargo.toml", &build_cargo_toml())?;
+    write_safe_file(&dir, "src-tauri/Cargo.toml", &cargo_toml)?;
     write_safe_file(&dir, "src-tauri/build.rs", "fn main() {\n    tauri_build::build()\n}\n")?;
-    write_safe_file(&dir, "src-tauri/src/lib.rs", build_lib_rs())?;
+    write_safe_file(&dir, "src-tauri/src/lib.rs", &lib_rs)?;
     write_safe_file(&dir, "src-tauri/src/main.rs", build_main_rs())?;
+    write_safe_file(&dir, "src-tauri/capabilities/default.json", &capabilities_json)?;
+    if !request.cargo_dependencies.is_empty() {
+        log.push_str(&format!(
+            "\nCargo-зависимости каталога: {}.\nПлагины инициализированы в src-tauri/src/lib.rs: {}.\nРазрешения в capabilities/default.json: {}.\n",
+            request
+                .cargo_dependencies
+                .iter()
+                .map(|dependency| format!("{}@{}", dependency.name, dependency.version))
+                .collect::<Vec<_>>()
+                .join(", "),
+            if plugin_inits.is_empty() { "нет".to_string() } else { plugin_inits.join(", ") },
+            if permissions.is_empty() { "core:default".to_string() } else { ["core:default".to_string(), permissions.join(", ")].join(", ") }
+        ));
+    }
 
     let icon_source = dir.join("app-icon.png");
     std::fs::write(&icon_source, include_bytes!("../resources/app-icon.png")).map_err(|e| format!("Не удалось записать иконку приложения: {e}"))?;
@@ -2351,7 +2544,12 @@ fn main() {
             load_permanent_android_key,
             list_project_folder,
             create_project_folder,
-            run_platform_build
+            run_platform_build,
+            catalog::catalog_toolchain_report,
+            catalog::catalog_install_npm,
+            catalog::catalog_remove_npm,
+            catalog::catalog_install_crate,
+            catalog::catalog_remove_crate
         ])
         .run(tauri::generate_context!())
         .expect("error while running Tauri application");

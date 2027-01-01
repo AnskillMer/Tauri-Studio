@@ -14,4 +14,5 @@
 @import './styles/context.css';
 @import './styles/settings.css';
 @import './styles/update.css';
+@import '../catalog/ui/catalog.css';
 @import './styles/responsive.css';

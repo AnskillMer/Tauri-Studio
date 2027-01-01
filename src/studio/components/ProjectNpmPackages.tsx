@@ -130,14 +130,14 @@ export default function ProjectNpmPackages({ showHeading = true }: ProjectNpmPac
       <div className="pc-npm-block">
         <h6>Ручное добавление <span className="meta-count">в проекте: {projectEntries.length}</span></h6>
         <div className="pc-npm-add">
-          <input className="text-input mono" value={name} onChange={(event) => setName(event.target.value)} placeholder="имя пакета, например lucide-react" aria-label="Имя npm-пакета" spellCheck={false} />
-          <input className="text-input mono" value={version} onChange={(event) => setVersion(event.target.value)} placeholder="версия, например ^0.460.0" aria-label="Версия npm-пакета" spellCheck={false} />
-          <input className="text-input mono" value={importPath} onChange={(event) => setImportPath(event.target.value)} placeholder="импорт (необязательно), например lucide-react/dist/style.css" aria-label="Путь импорта" spellCheck={false} />
+          <input className="text-input mono" value={name} onChange={(event) => setName(event.target.value)} placeholder="имя пакета, например zustand" aria-label="Имя npm-пакета" spellCheck={false} />
+          <input className="text-input mono" value={version} onChange={(event) => setVersion(event.target.value)} placeholder="версия, например ^5.0.0" aria-label="Версия npm-пакета" spellCheck={false} />
+          <input className="text-input mono" value={importPath} onChange={(event) => setImportPath(event.target.value)} placeholder="импорт (необязательно), например zustand/index.css" aria-label="Путь импорта" spellCheck={false} />
           <button type="button" className="btn btn-ghost btn-sm" onClick={addFromForm}><Plus size={13} /> Добавить</button>
         </div>
       </div>
 
-      <p className="side-hint">Ядро проекта ({CORE_NPM_PACKAGES.map((item) => item.name).join(', ')}) и пакеты подключённых библиотек добавляются автоматически. Ваши пакеты попадают в <code>package.json</code> сгенерированного приложения и ставятся через <code>npm install</code> при сборке, а в <code>src/main.tsx</code> добавляются импорты побочного действия (<code>import '…'</code>) — подходит для CSS и глобальных библиотек. Произвольный код и React-компоненты из npm в конструктор и предпросмотр Studio не загружаются: компоненты в палитре дают только встроенный набор и расширения.</p>
+      <p className="side-hint">Ядро проекта ({CORE_NPM_PACKAGES.map((item) => item.name).join(', ')}), иконки Lucide (<code>lucide-react</code>) и пакеты подключённых библиотек добавляются автоматически. Ваши пакеты попадают в <code>package.json</code> сгенерированного приложения и ставятся через <code>npm install</code> при сборке, а в <code>src/main.tsx</code> добавляются импорты побочного действия (<code>import '…'</code>) — подходит для CSS и глобальных библиотек. Произвольный код и React-компоненты из npm в конструктор и предпросмотр Studio не загружаются: компоненты в палитре дают только встроенный набор и расширения. Иконки Lucide выбираются в компоненте «Иконка» — любое имя из набора, например <code>Rocket</code> или <code>arrow-right</code>.</p>
     </div>
   );
 }

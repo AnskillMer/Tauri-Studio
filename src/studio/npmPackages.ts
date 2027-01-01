@@ -44,6 +44,8 @@ export interface NpmCatalogEntry extends NpmPackageRequirement {
  * generated app (CSS themes, fonts, global styles). Components of arbitrary
  * npm libraries are not rendered by the declarative constructor/preview — a
  * library can expose constructor components only through an extension manifest.
+ * Icons are the exception: the built-in Icon component renders any Lucide icon
+ * through the lucide-react dependency that the runtime adds automatically.
  */
 export const NPM_PACKAGE_CATALOG: NpmCatalogEntry[] = [
   { name: 'animate.css', version: '^4.1.1', importPath: 'animate.css/animate.min.css', description: 'CSS-анимации: классы animate__animated и готовые эффекты появления.', tags: ['css', 'анимации', 'стили'] },
@@ -176,6 +178,15 @@ export function resolveProjectNpmPackages(project: Pick<Project, 'extensions' | 
     for (const requirement of extension.npmPackages ?? []) add(requirement, `библиотека «${extension.name}»`);
   }
   for (const requirement of project.npmPackages ?? []) add(requirement, 'пакет проекта');
+
+  // The generated runtime renders the built-in Icon component with lucide-react,
+  // so every generated app depends on it. A version pinned by the project or an
+  // extension wins; otherwise the runtime default is added without conflicts.
+  if (!byName.has('lucide-react')) {
+    const iconRuntime: NpmPackageSource = { name: 'lucide-react', version: '^0.468.0', source: 'runtime иконок Studio' };
+    byName.set(iconRuntime.name, iconRuntime);
+    entries.push(iconRuntime);
+  }
 
   const dependencies = entries.map((entry) => ({ name: entry.name, version: entry.version }));
   const imports = [...new Set(entries.map((entry) => entry.importPath ?? entry.name))];

@@ -6,6 +6,7 @@
 import runtimeSource from '../runtime/generatedRuntime.tsx?raw';
 import { normalizeProject, type Project } from './model';
 import { resolveProjectNpmPackages } from './npmPackages';
+import { generateAdaptersSource } from '../catalog/adapters/generateAdapters';
 
 export interface GeneratedFile {
   /** Path relative to the generated application root. */
@@ -31,10 +32,13 @@ export function generateReactSource(project: Project, device?: 'desktop' | 'mobi
   const data = serializableProject(project);
   const comment = `${data.name.replace(/[\r\n*/]/g, ' ')} · Tauri Studio ${data.version}`;
   const deviceLine = device ? `\n      device=${JSON.stringify(device)}` : '';
+  const hasAdapters = generateAdaptersSource(project) !== null;
+  const adapterImport = hasAdapters ? "import { adapters } from './adapters';\n" : '';
+  const adapterProp = hasAdapters ? '\n      adapters={adapters}' : '';
   return `// Сгенерировано Tauri Studio ${data.version}. Не редактируйте вручную:
 // измените проект в визуальном конструкторе и пересоберите приложение.
 // Проект: ${comment}
-import { GeneratedApp, type AnyProject } from './runtime';
+${adapterImport}import { GeneratedApp, type AnyProject } from './runtime';
 
 // Документ проекта из визуального конструктора. Тип AnyProject описывает
 // структуру, которую ожидает runtime; данные полностью статические.
@@ -43,7 +47,7 @@ const project: AnyProject = ${safeJson(data)};
 export default function App() {
   return (
     <GeneratedApp
-      project={project}${deviceLine}
+      project={project}${deviceLine}${adapterProp}
     />
   );
 }
@@ -52,15 +56,18 @@ export default function App() {
 
 /** Self-contained runtime (`src/runtime.tsx`) copied into generated apps. */
 export function generateRuntimeSource(): string {
-  return `// Tauri Studio runtime 0.2.0 — shared by preview and generated apps.\n${runtimeSource}`;
+  return `// Tauri Studio runtime 0.2.1 — shared by preview and generated apps.\n${runtimeSource}`;
 }
 
 /** Complete set of application-specific source files handed to the build manager. */
 export function generateAppFiles(project: Project, device?: 'desktop' | 'mobile'): GeneratedFile[] {
-  return [
+  const files: GeneratedFile[] = [
     { path: 'src/App.tsx', contents: generateReactSource(project, device) },
     { path: 'src/runtime.tsx', contents: generateRuntimeSource() },
   ];
+  const adapters = generateAdaptersSource(project);
+  if (adapters) files.push({ path: 'src/adapters.tsx', contents: adapters });
+  return files;
 }
 
 export function generateProjectJson(project: Project): string {

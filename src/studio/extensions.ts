@@ -251,6 +251,11 @@ export function validateExtensionManifest(raw: unknown, options: ExtensionValida
         ...(typeof field.step === 'number' ? { step: field.step } : {}),
       });
     }
+    const adapterFields: Partial<ExtensionComponent> = {};
+    if (typeof component.adapterId === 'string' && /^[a-z0-9][a-z0-9._-]{1,79}$/i.test(component.adapterId)) adapterFields.adapterId = component.adapterId;
+    if (typeof component.adapterPackage === 'string' && /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/i.test(component.adapterPackage)) adapterFields.adapterPackage = component.adapterPackage;
+    if (typeof component.adapterExport === 'string' && /^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(component.adapterExport)) adapterFields.adapterExport = component.adapterExport;
+    if (typeof component.adapterRenderer === 'string' && /^[a-z0-9-]{1,32}$/.test(component.adapterRenderer)) adapterFields.adapterRenderer = component.adapterRenderer;
     cleanedComponents.push({
       kind,
       label: component.label.trim(),
@@ -260,6 +265,9 @@ export function validateExtensionManifest(raw: unknown, options: ExtensionValida
       glyph: typeof component.glyph === 'string' && component.glyph ? component.glyph.slice(0, 3) : '◈',
       defaultSize: [Math.max(8, Math.min(4000, Number(defaultSize[0]) || 180)), Math.max(8, Math.min(4000, Number(defaultSize[1]) || 48))],
       baseKind,
+      ...(component.container === true ? { container: true } : {}),
+      ...(Array.isArray(component.keywords) ? { keywords: component.keywords.map(String) } : {}),
+      ...adapterFields,
       defaults: isPlainObject(component.defaults) ? (component.defaults as Partial<NodeProps>) : {},
       fields,
     });

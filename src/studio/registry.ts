@@ -121,11 +121,12 @@ export const BUILTIN_COMPONENTS: ComponentDefinition[] = [
   },
   {
     kind: 'Icon', label: 'Иконка', category: 'Базовые', icon: 'Sparkles', glyph: '✦',
-    description: 'Векторная иконка из набора Lucide.', tags: ['иконка', 'символ'],
-    keywords: ['icon', 'иконка', 'значок'], defaultSize: [40, 40], baseKind: 'Icon',
+    description: 'Векторная SVG-иконка из набора Lucide (lucide-react): поиск и выбор из 1500+ иконок.', tags: ['иконка', 'символ', 'lucide'],
+    keywords: ['icon', 'иконка', 'значок', 'lucide'], defaultSize: [40, 40], baseKind: 'Icon',
     defaults: { iconName: 'Sparkles', fill: solid('#282d46'), radius: radius(10), typography: typo({ color: '#b9b1ff', fontSize: 20 }) },
-    fields: [content('iconName', 'Иконка', 'select', {
-      options: ['Sparkles', 'Star', 'Heart', 'Home', 'Settings', 'Search', 'User', 'Bell', 'Check', 'X', 'Plus', 'ArrowRight', 'Play', 'Pause', 'Download', 'Upload', 'Folder', 'Mail', 'Lock', 'Calendar', 'Camera', 'Music', 'Globe', 'Zap', 'ShoppingCart', 'Trash2', 'Info', 'AlertTriangle'].map((name) => ({ value: name, label: name })),
+    fields: [content('iconName', 'Иконка Lucide', 'text', {
+      placeholder: 'Например Rocket, ArrowRight или arrow-right',
+      hint: 'Любое имя иконки из lucide-react: можно писать name, kebab-case или в другом регистре.',
     })],
   },
   {

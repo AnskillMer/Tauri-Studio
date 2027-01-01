@@ -1420,6 +1420,89 @@
   min-width: 0;
 }
 
+/* ---------- Выбор иконки Lucide ---------- */
+.icon-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.icon-picker-current {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.icon-picker-preview {
+  width: 34px;
+  height: 34px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--panel-2);
+  color: var(--text);
+}
+
+.icon-picker-current .text-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.icon-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(30px, 1fr));
+  gap: 4px;
+  max-height: 148px;
+  overflow: auto;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--panel-2);
+}
+
+.icon-picker-cell {
+  width: 100%;
+  aspect-ratio: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.icon-picker-cell:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.icon-picker-cell.is-active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.icon-picker-empty {
+  grid-column: 1 / -1;
+  padding: 6px;
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+
+.icon-picker .field-error {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.35;
+}
+
 /* ---------- Редакторы заливки, границ, радиусов, отступов, эффектов ---------- */
 .fill-editor,
 .border-editor,

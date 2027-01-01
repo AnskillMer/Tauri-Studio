@@ -85,6 +85,20 @@ describe('npm-пакеты проекта', () => {
     expect(resolved.entries.find((entry) => entry.name === 'zustand')?.source).toBe('пакет проекта');
   });
 
+  it('добавляет lucide-react для иконок runtime и не конфликтует с версией проекта', () => {
+    const project = createEmptyProject('Иконки');
+    const base = resolveProjectNpmPackages(project);
+    expect(base.errors).toEqual([]);
+    expect(base.entries.find((entry) => entry.name === 'lucide-react')?.source).toBe('runtime иконок Studio');
+    expect(base.dependencies.find((item) => item.name === 'lucide-react')?.version).toBe('^0.468.0');
+
+    project.npmPackages = [{ name: 'lucide-react', version: '^0.400.0' }];
+    const pinned = resolveProjectNpmPackages(project);
+    expect(pinned.errors).toEqual([]);
+    expect(pinned.dependencies.find((item) => item.name === 'lucide-react')?.version).toBe('^0.400.0');
+    expect(pinned.entries.find((entry) => entry.name === 'lucide-react')?.source).toBe('пакет проекта');
+  });
+
   it('ловит конфликты версий и импортов', () => {
     const project = createEmptyProject('Конфликт');
     project.extensions = [{

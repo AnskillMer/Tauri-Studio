@@ -112,6 +112,7 @@ export interface UIState {
   buildOpen: boolean;
   signingOpen: boolean;
   extensionsOpen: boolean;
+  catalogOpen: boolean;
   projectCenterOpen: boolean;
   globalSearchOpen: boolean;
   shortcutsOpen: boolean;
@@ -261,6 +262,7 @@ const INITIAL_UI: UIState = {
   buildOpen: false,
   signingOpen: false,
   extensionsOpen: false,
+  catalogOpen: false,
   projectCenterOpen: false,
   globalSearchOpen: false,
   shortcutsOpen: false,
@@ -365,7 +367,7 @@ export const useStudio = create<StudioState>((set, get) => ({
       level: 'info',
       message: bootEnvelope
         ? `Сессия восстановлена из автосохранения (${new Date(bootEnvelope.savedAt).toLocaleString('ru-RU')}).`
-        : 'Добро пожаловать в Tauri Studio 0.2.0. Документация — в меню «Справка».',
+        : 'Добро пожаловать в Tauri Studio 0.2.1. Документация — в меню «Справка».',
     },
   ],
   problems: [],

@@ -1,12 +1,13 @@
 /**
  * Tauri Studio runtime.
  *
- * This file is intentionally self-contained (only React is imported) because
- * its source is copied verbatim into every generated application. The IDE
- * preview imports `GeneratedApp` directly, so preview and production builds
- * share the exact same rendering and event engine.
+ * This file is intentionally self-contained (only React and lucide-react are
+ * imported) because its source is copied verbatim into every generated
+ * application. The IDE preview imports `GeneratedApp` directly, so preview and
+ * production builds share the exact same rendering and event engine.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { icons as LUCIDE_ICONS, House as LUCIDE_HOUSE, TriangleAlert as LUCIDE_TRIANGLE_ALERT, type LucideIcon } from 'lucide-react';
 
 type Fill = { type: string; color: string; stops?: { id?: string; color: string; position: number }[]; angle?: number };
 export type AnyNode = { id: string; kind: string; name: string; parentId?: string | null; props: Record<string, any>; extra?: Record<string, any>; [key: string]: any };
@@ -33,14 +34,21 @@ const BUILTIN_RENDER_KINDS = new Set([
   'Stepper', 'Accordion', 'Dialog', 'List', 'Table', 'DataGrid', 'Chart', 'PieChart', 'Calendar', 'Video', 'Audio',
 ]);
 
+/** Finds an extension component definition by its kind. */
+function findExtensionComponent(project: AnyProject, kind: string): any | null {
+  for (const extension of project.extensions ?? []) {
+    for (const component of extension.components ?? []) {
+      if (component && component.kind === kind) return component;
+    }
+  }
+  return null;
+}
+
 /** Extension components store their own kind; rendering follows the declared base kind. */
 function resolveKind(project: AnyProject, kind: string): string {
   if (BUILTIN_RENDER_KINDS.has(kind)) return kind;
-  for (const extension of project.extensions ?? []) {
-    for (const component of extension.components ?? []) {
-      if (component && component.kind === kind && component.baseKind && BUILTIN_RENDER_KINDS.has(component.baseKind)) return component.baseKind;
-    }
-  }
+  const component = findExtensionComponent(project, kind);
+  if (component && component.baseKind && BUILTIN_RENDER_KINDS.has(component.baseKind)) return component.baseKind;
   return kind;
 }
 
@@ -163,6 +171,50 @@ const ICON_GLYPHS: Record<string, string> = {
   Sparkles: '✦', Star: '★', Heart: '♥', Home: '⌂', Settings: '⚙', Search: '⌕', User: '●', Bell: '🔔', Check: '✓', X: '✕', Plus: '+', ArrowRight: '→', Play: '▶', Pause: 'Ⅱ', Download: '↓', Upload: '↑', Folder: '▱', Mail: '✉', Lock: '▣', Calendar: '▦', Camera: '◉', Music: '♫', Globe: '◎', Zap: 'ϟ', ShoppingCart: '▤', Trash2: '⌫', Info: 'i', AlertTriangle: '!',
 };
 
+/**
+ * Every Lucide icon keyed by its PascalCase name. The `icons` export contains
+ * canonical names only, so legacy aliases used by older projects are added
+ * explicitly (Home → House, AlertTriangle → TriangleAlert).
+ */
+const LUCIDE_ALL_ICONS: Record<string, LucideIcon> = {
+  Home: LUCIDE_HOUSE,
+  AlertTriangle: LUCIDE_TRIANGLE_ALERT,
+  ...LUCIDE_ICONS,
+};
+const LUCIDE_BY_LOWER_CASE: Record<string, string> = {};
+const LUCIDE_BY_COMPACT: Record<string, string> = {};
+for (const name of Object.keys(LUCIDE_ALL_ICONS)) {
+  const lower = name.toLowerCase();
+  LUCIDE_BY_LOWER_CASE[lower] = name;
+  LUCIDE_BY_COMPACT[lower.replace(/[\s_-]+/g, '')] = name;
+}
+
+/**
+ * Resolves a user-typed icon name (`Sparkles`, `sparkles`, `arrow-right`,
+ * `arrow_right`, `Arrow Right`) to the canonical Lucide icon name.
+ */
+export function resolveLucideIconName(input: unknown): string | undefined {
+  const raw = String(input ?? '').trim();
+  if (!raw) return undefined;
+  if (Object.prototype.hasOwnProperty.call(LUCIDE_ALL_ICONS, raw)) return raw;
+  const lower = raw.toLowerCase();
+  if (Object.prototype.hasOwnProperty.call(LUCIDE_BY_LOWER_CASE, lower)) return LUCIDE_BY_LOWER_CASE[lower];
+  const compact = lower.replace(/[\s_-]+/g, '');
+  if (Object.prototype.hasOwnProperty.call(LUCIDE_BY_COMPACT, compact)) return LUCIDE_BY_COMPACT[compact];
+  return undefined;
+}
+
+/** Returns the Lucide React component for a user-typed icon name, if it exists. */
+export function lucideIconFor(input: unknown): LucideIcon | undefined {
+  const name = resolveLucideIconName(input);
+  return name ? LUCIDE_ALL_ICONS[name] : undefined;
+}
+
+/** All canonical Lucide icon names, sorted alphabetically. */
+export function lucideIconNames(): string[] {
+  return Object.keys(LUCIDE_ICONS).sort((a, b) => a.localeCompare(b));
+}
+
 function paletteColor(index: number, options?: string[]): string {
   const fallback = ['#7c6cff', '#22d3ee', '#f59e0b', '#f472b6', '#34d399', '#fb7185'];
   return options?.[index % options.length] || fallback[index % fallback.length];
@@ -177,20 +229,30 @@ function formatValueText(value: unknown): string {
   return value === undefined || value === null ? '' : String(value);
 }
 
+type RuntimeAdapters = Record<string, React.ComponentType<Record<string, any>>>;
+
 interface NodePropsRuntime {
   project: AnyProject;
   node: AnyNode;
   runtime?: RuntimeSnapshot;
   interactive?: boolean;
   onEvent?: RuntimeEventHandler;
+  /** External adapter components generated for this project (src/adapters.tsx). */
+  adapters?: RuntimeAdapters;
 }
 
 /** Renders one scene node. Used by GeneratedApp and by the visual designer canvas. */
-export function RuntimeNode({ project, node, runtime, interactive = false, onEvent }: NodePropsRuntime): React.ReactElement | null {
+export function RuntimeNode({ project, node, runtime, interactive = false, onEvent, adapters }: NodePropsRuntime): React.ReactElement | null {
   // Extra fields of extension components are stored in `extra`; they act as
   // additional props of the component's base kind.
   const p = node.extra ? { ...node.props, ...node.extra } : node.props;
-  const kind = resolveKind(project, node.kind);
+  const extensionComponent = findExtensionComponent(project, node.kind);
+  const externalExport: string | null = extensionComponent && extensionComponent.adapterRenderer && typeof extensionComponent.adapterExport === 'string' && extensionComponent.adapterExport
+    ? extensionComponent.adapterExport
+    : null;
+  const kind = externalExport
+    ? (extensionComponent?.baseKind && BUILTIN_RENDER_KINDS.has(extensionComponent.baseKind) ? extensionComponent.baseKind : 'Container')
+    : resolveKind(project, node.kind);
   const style = runtimeNodeStyle({ ...node, kind, props: p }, runtime);
   const override = (key: string, fallback: any) => overrideValue(runtime, node.id, key) ?? fallback;
   const text = runtime?.texts?.[node.id] ?? p.text ?? '';
@@ -237,9 +299,15 @@ export function RuntimeNode({ project, node, runtime, interactive = false, onEve
       content = level === 'h1' ? <h1 style={headingStyle}>{text}</h1> : level === 'h3' ? <h3 style={headingStyle}>{text}</h3> : <h2 style={headingStyle}>{text}</h2>;
       break;
     }
-    case 'Icon':
-      content = <span aria-hidden="true" style={{ fontSize: 'min(75%, 48px)', lineHeight: 1, color: p.typography?.color }}>{ICON_GLYPHS[p.iconName] ?? '✦'}</span>;
+    case 'Icon': {
+      const IconComponent = lucideIconFor(p.iconName);
+      content = IconComponent ? (
+        <IconComponent aria-hidden="true" strokeWidth={1.8} style={{ width: 'min(75%, 48px)', height: 'min(75%, 48px)', flex: 'none', display: 'block' }} />
+      ) : (
+        <span aria-hidden="true" style={{ fontSize: 'min(75%, 48px)', lineHeight: 1, color: p.typography?.color }}>{ICON_GLYPHS[p.iconName] ?? '✦'}</span>
+      );
       break;
+    }
     case 'Image': {
       const url = resourceUrl(project, p.resourceId, p.src);
       content = url ? (
@@ -792,6 +860,21 @@ export function RuntimeNode({ project, node, runtime, interactive = false, onEve
       break;
   }
 
+  if (externalExport) {
+    const AdapterComponent = adapters?.[externalExport];
+    if (AdapterComponent) {
+      content = <AdapterComponent {...p} />;
+    } else {
+      content = (
+        <div style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 4, padding: 10, textAlign: 'center', color: '#8f98b8', fontSize: 12 }}>
+          <span style={{ fontSize: 11, padding: '2px 8px', borderRadius: 999, background: '#ffffff12', color: '#c6cdef' }}>{externalExport}</span>
+          <span>Внешний компонент адаптера · предпросмотр после сборки</span>
+          <span style={{ fontSize: 10, color: '#68708f' }}>{extensionComponent?.adapterPackage ? `npm: ${extensionComponent.adapterPackage}` : 'код библиотеки генерируется в src/adapters.tsx'}</span>
+        </div>
+      );
+    }
+  }
+
   if (kind === 'ScrollView' && runtime) {
     const scrollTop = override('scrollTop', 0);
     if (scrollTop) style.paddingTop = (p.padding?.top ?? 0) - Number(scrollTop);
@@ -904,7 +987,7 @@ function createInitialState(project: AnyProject, device?: 'desktop' | 'mobile'):
 }
 
 /** Full runtime application. Shared by the IDE preview and generated apps. */
-export function GeneratedApp({ project, device, onRuntimeEvent }: { project: AnyProject; device?: 'desktop' | 'mobile'; onRuntimeEvent?: (message: string) => void }): React.ReactElement {
+export function GeneratedApp({ project, device, onRuntimeEvent, adapters }: { project: AnyProject; device?: 'desktop' | 'mobile'; onRuntimeEvent?: (message: string) => void; adapters?: RuntimeAdapters }): React.ReactElement {
   const target = device ?? project.target ?? 'desktop';
   const size = (target === 'mobile' ? project.settings?.mobile : project.settings?.desktop) ?? { width: 1280, height: 800 };
   const [state, setState] = useState<RuntimeState>(() => createInitialState(project, target));
@@ -1171,7 +1254,7 @@ export function GeneratedApp({ project, device, onRuntimeEvent }: { project: Any
     <div style={{ width: '100%', height: '100%', overflow: 'auto', background: '#080b14', fontFamily: 'Inter, system-ui, sans-serif' }}>
       <div style={{ position: 'relative', width: size.width, height: size.height, overflow: 'hidden', background: screenBackground, color: '#f4f5fb', flex: 'none' }}>
         {nodes.map((node) => (
-          <RuntimeNode key={node.id} project={project} node={node} runtime={state} interactive onEvent={handleEvent} />
+          <RuntimeNode key={node.id} project={project} node={node} runtime={state} interactive onEvent={handleEvent} adapters={adapters} />
         ))}
         {nodes.length === 0 ? (
           <div style={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center', color: '#68708f', fontSize: 14 }}>

@@ -209,6 +209,13 @@ export function createStudioCommands(ctx: CommandContext): PaletteCommand[] {
       run: () => setUI({ extensionsOpen: true }),
     },
     {
+      id: 'project.catalog',
+      title: 'Каталог пакетов и компонентов…',
+      category: 'Проект',
+      keywords: ['catalog', 'каталог', 'пакеты', 'npm', 'crate', 'компоненты', 'адаптеры'],
+      run: () => setUI({ catalogOpen: true }),
+    },
+    {
       id: 'project.settings',
       title: 'Настройки проекта…',
       category: 'Проект',

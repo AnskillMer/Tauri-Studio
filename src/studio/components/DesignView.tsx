@@ -392,7 +392,7 @@ export default function DesignView() {
       if (target && (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable)) return;
       const store = useStudio.getState();
       if (store.ui.view !== 'design' || store.editingTextId) return;
-      if (store.ui.previewOpen || store.ui.buildOpen || store.ui.signingOpen || store.ui.globalSearchOpen || store.ui.projectCenterOpen || store.ui.extensionsOpen || store.ui.settingsOpen) return;
+      if (store.ui.previewOpen || store.ui.buildOpen || store.ui.signingOpen || store.ui.globalSearchOpen || store.ui.projectCenterOpen || store.ui.extensionsOpen || store.ui.settingsOpen || store.ui.catalogOpen) return;
       const mod = event.ctrlKey || event.metaKey;
       const key = event.key.toLowerCase();
       if (key === 'delete' || key === 'backspace') {
