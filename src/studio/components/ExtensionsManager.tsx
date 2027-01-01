@@ -6,6 +6,7 @@ import {
   FileJson,
   Package,
   Puzzle,
+  Search,
   ShieldCheck,
   Trash2,
   Upload,
@@ -14,6 +15,7 @@ import {
 import {
   BUNDLED_EXTENSION_CATALOG,
   extensionInstallReadiness,
+  filterExtensionCatalog,
   installExtensionWithDependencies,
   validateExtensionManifest,
   type ExtensionPackage,
@@ -59,6 +61,7 @@ export default function ExtensionsManager() {
   const installed = project.extensions;
   const [catalog, setCatalog] = useState<ExtensionPackage[]>(() => BUNDLED_EXTENSION_CATALOG);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [catalogQuery, setCatalogQuery] = useState('');
   const [upload, setUpload] = useState<UploadState | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -81,6 +84,8 @@ export default function ExtensionsManager() {
       : [];
     return [...catalog, ...extra];
   }, [catalog, installed, upload]);
+
+  const filteredPackages = useMemo(() => filterExtensionCatalog(allPackages, catalogQuery), [allPackages, catalogQuery]);
 
   async function install(pkg: ExtensionPackage) {
     setErrors((previous) => ({ ...previous, [pkg.id]: '' }));
@@ -243,11 +248,25 @@ export default function ExtensionsManager() {
 
         <section className="extensions-section">
           <div className="extensions-head">
-            <h4><Puzzle size={15} /> Каталог <span className="meta-count">{allPackages.length}</span></h4>
+            <h4><Puzzle size={15} /> Каталог <span className="meta-count">{catalogQuery.trim() ? `${filteredPackages.length}/${allPackages.length}` : allPackages.length}</span></h4>
             <small>Локальный каталог Tauri Studio 0.1.4: {catalog.length} проверенных пакета. Библиотеки каталога подключаются к новому проекту автоматически, а зависимости пакетов доустанавливаются сами. Удалённого реестра в этой версии нет — новые расширения подключаются импортом манифеста.</small>
           </div>
+          <label className="extensions-search">
+            <Search size={14} />
+            <input
+              className="text-input"
+              value={catalogQuery}
+              onChange={(event) => setCatalogQuery(event.target.value)}
+              placeholder="Поиск по каталогу: название, компонент, тег, npm-пакет…"
+              aria-label="Поиск по каталогу расширений"
+              spellCheck={false}
+            />
+          </label>
+          {filteredPackages.length === 0 ? (
+            <p className="side-hint">По запросу «{catalogQuery}» расширения не найдены. Очистите поиск или подключите свой манифест выше.</p>
+          ) : null}
           <div className="extensions-list">
-            {allPackages.map((pkg) => {
+            {filteredPackages.map((pkg) => {
               const readiness = extensionInstallReadiness(pkg, installed, validateOptions, catalog);
               const state = readiness.ready
                 ? { ready: true, missing: readiness.missing, reason: readiness.missing.length ? `Зависимости подключатся автоматически: ${readiness.missing.join(', ')}` : undefined }

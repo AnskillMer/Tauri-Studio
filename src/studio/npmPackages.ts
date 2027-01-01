@@ -34,6 +34,27 @@ export const CORE_NPM_PACKAGES: { name: string; version: string; reason: string 
   { name: '@tauri-apps/api', version: '^2', reason: 'Доступ к нативным API Tauri 2' },
 ];
 
+export interface NpmCatalogEntry extends NpmPackageRequirement {
+  description: string;
+  tags: string[];
+}
+
+/**
+ * Curated registry packages that are useful as side-effect imports in a
+ * generated app (CSS themes, fonts, global styles). Components of arbitrary
+ * npm libraries are not rendered by the declarative constructor/preview — a
+ * library can expose constructor components only through an extension manifest.
+ */
+export const NPM_PACKAGE_CATALOG: NpmCatalogEntry[] = [
+  { name: 'animate.css', version: '^4.1.1', importPath: 'animate.css/animate.min.css', description: 'CSS-анимации: классы animate__animated и готовые эффекты появления.', tags: ['css', 'анимации', 'стили'] },
+  { name: 'normalize.css', version: '^8.0.1', importPath: 'normalize.css/normalize.css', description: 'Современный CSS-reset для одинакового отображения в разных браузерах.', tags: ['css', 'reset', 'стили'] },
+  { name: 'bootstrap', version: '^5.3.3', importPath: 'bootstrap/dist/css/bootstrap.min.css', description: 'CSS и сетка Bootstrap 5; JavaScript-плагины не подключаются.', tags: ['css', 'ui', 'сетка'] },
+  { name: '@fontsource/inter', version: '^5.0.0', importPath: '@fontsource/inter/400.css', description: 'Локальный шрифт Inter (400) без внешнего CDN.', tags: ['шрифты', 'css', 'типографика'] },
+  { name: '@fontsource/roboto', version: '^5.0.0', importPath: '@fontsource/roboto/400.css', description: 'Локальный шрифт Roboto (400) без внешнего CDN.', tags: ['шрифты', 'css', 'типографика'] },
+  { name: 'leaflet', version: '^1.9.4', importPath: 'leaflet/dist/leaflet.css', description: 'Стили карт Leaflet; JS-API подключается только в коде приложения.', tags: ['карты', 'css', 'гео'] },
+  { name: 'prismjs', version: '^1.29.0', importPath: 'prismjs/themes/prism.css', description: 'Тема подсветки синтаксиса Prism; требует разметки с классами language-*.', tags: ['код', 'подсветка', 'css'] },
+];
+
 const PACKAGE_NAME_RE = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/;
 const VERSION_RE = /^[A-Za-z0-9*^~<>=|.+ -]+$/;
 
@@ -89,6 +110,16 @@ export function normalizeNpmPackageList(raw: unknown, path = 'npmPackages'): Npm
     result.push(requirement);
   }
   return result;
+}
+
+/** Filter the curated npm catalog by tokens across name, description, tags and import path. */
+export function searchNpmCatalog(query: string): NpmCatalogEntry[] {
+  const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (!tokens.length) return NPM_PACKAGE_CATALOG;
+  return NPM_PACKAGE_CATALOG.filter((entry) => {
+    const haystack = [entry.name, entry.version, entry.importPath ?? '', entry.description, ...entry.tags].join(' ').toLowerCase();
+    return tokens.every((token) => haystack.includes(token));
+  });
 }
 
 /** Parse one line from the "add package" form. */

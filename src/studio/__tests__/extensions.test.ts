@@ -5,6 +5,7 @@ import {
   compareSemver,
   extensionDependencyState,
   extensionInstallReadiness,
+  filterExtensionCatalog,
   installExtensionPackage,
   installExtensionWithDependencies,
   validateExtensionManifest,
@@ -93,6 +94,17 @@ describe('расширения и маркетплейс', () => {
     const badVersion = validateExtensionManifest({ ...manifest, npmPackages: [{ name: 'react', version: '1.0.0; rm -rf /' }] });
     expect(badVersion.ok).toBe(false);
     if (!badVersion.ok) expect(badVersion.error).toMatch(/версия/i);
+  });
+
+  it('ищет расширения по названию, компонентам, тегам и npm-пакетам', () => {
+    expect(filterExtensionCatalog(BUNDLED_EXTENSION_CATALOG, '')).toHaveLength(BUNDLED_EXTENSION_CATALOG.length);
+    expect(filterExtensionCatalog(BUNDLED_EXTENSION_CATALOG, 'градиент').length).toBeGreaterThan(0);
+    expect(filterExtensionCatalog(BUNDLED_EXTENSION_CATALOG, 'GradientButton').map((pkg) => pkg.id)).toContain('studio.ui.gradient-kit');
+    expect(filterExtensionCatalog(BUNDLED_EXTENSION_CATALOG, 'social карточка').map((pkg) => pkg.id)).toContain('studio.ui.social-proof');
+    expect(filterExtensionCatalog(BUNDLED_EXTENSION_CATALOG, 'совсем-нет-такого')).toEqual([]);
+    const custom = validateExtensionManifest({ ...manifest, id: 'test.npm-lib', npmPackages: [{ name: 'lucide-react', version: '^0.460.0', importPath: 'lucide-react/dist/style.css' }] });
+    if (!custom.ok) throw new Error(custom.error);
+    expect(filterExtensionCatalog([custom.package], 'lucide-react')).toHaveLength(1);
   });
 
   it('все расширения встроенного каталога проходят проверку и не конфликтуют между собой', async () => {

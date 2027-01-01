@@ -2,12 +2,15 @@ import { describe, expect, it } from 'vitest';
 import { createEmptyProject, normalizeProject } from '../model';
 import {
   CORE_NPM_PACKAGES,
+  NPM_PACKAGE_CATALOG,
   isValidNpmPackageName,
   isValidNpmVersionRange,
   normalizeImportPath,
   normalizeNpmPackageList,
   parseNpmPackageInput,
   resolveProjectNpmPackages,
+  searchNpmCatalog,
+  validateNpmPackageRequirement,
 } from '../npmPackages';
 
 describe('npm-пакеты проекта', () => {
@@ -97,6 +100,19 @@ describe('npm-пакеты проекта', () => {
     expect(errors.some((message) => /react/.test(message) && /конфликт/.test(message))).toBe(true);
     expect(errors.some((message) => /shared.*конфликт/.test(message))).toBe(true);
     expect(errors.some((message) => /должен относиться.*badimport/.test(message))).toBe(true);
+  });
+
+  it('каталог npm-пакетов содержит только корректные записи и ищется по токенам', () => {
+    expect(NPM_PACKAGE_CATALOG.length).toBeGreaterThan(0);
+    for (const entry of NPM_PACKAGE_CATALOG) {
+      expect(() => validateNpmPackageRequirement(entry, entry.name)).not.toThrow();
+      expect(entry.description.length).toBeGreaterThan(10);
+    }
+    expect(searchNpmCatalog('')).toHaveLength(NPM_PACKAGE_CATALOG.length);
+    expect(searchNpmCatalog('шрифты').map((entry) => entry.name)).toContain('@fontsource/inter');
+    expect(searchNpmCatalog('animate анимации').map((entry) => entry.name)).toEqual(['animate.css']);
+    expect(searchNpmCatalog('css bootstrap').map((entry) => entry.name)).toEqual(['bootstrap']);
+    expect(searchNpmCatalog('несуществующий-токен')).toEqual([]);
   });
 
   it('сохраняет npmPackages в проекте и поддерживает старые файлы без поля', () => {

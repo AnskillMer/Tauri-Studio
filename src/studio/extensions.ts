@@ -322,6 +322,24 @@ export function extensionDependencyState(pkg: ExtensionPackage, installed: Insta
 }
 
 
+/** Filter catalogue packages by tokens across names, descriptions, tags and components. */
+export function filterExtensionCatalog(packages: ExtensionPackage[], query: string): ExtensionPackage[] {
+  const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (!tokens.length) return packages;
+  return packages.filter((pkg) => {
+    const haystack = [
+      pkg.id,
+      pkg.name,
+      pkg.description,
+      pkg.author,
+      ...pkg.tags,
+      ...pkg.components.flatMap((component) => [component.kind, component.label, component.category, component.description, ...component.tags]),
+      ...(pkg.npmPackages ?? []).flatMap((item) => [item.name, item.version, item.importPath ?? '']),
+    ].join(' ').toLowerCase();
+    return tokens.every((token) => haystack.includes(token));
+  });
+}
+
 /* -------------------------------------------------------------------------- */
 /*  Automatic library connection                                              */
 /* -------------------------------------------------------------------------- */

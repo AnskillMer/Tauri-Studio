@@ -2623,3 +2623,86 @@
     grid-template-columns: 1fr 1fr;
   }
 }
+
+/* npm catalog and manual add inside ProjectNpmPackages */
+.pc-npm-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+}
+
+.pc-npm-block > h6 {
+  margin: 0;
+  color: var(--text-3);
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.pc-npm-search,
+.extensions-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pc-npm-search > svg,
+.extensions-search > svg {
+  flex: 0 0 auto;
+  color: var(--text-3);
+}
+
+.pc-npm-search .text-input,
+.extensions-search .text-input {
+  min-width: 0;
+  flex: 1;
+}
+
+.extensions-search {
+  margin-bottom: 8px;
+}
+
+.pc-npm-catalog {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  max-height: 212px;
+  overflow: auto;
+  list-style: none;
+}
+
+.pc-npm-catalog li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+
+.pc-npm-catalog li > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.pc-npm-catalog strong {
+  font-size: 11.5px;
+}
+
+.pc-npm-catalog small {
+  color: var(--text-3);
+  font-size: 10.5px;
+}
+
+.pc-npm-catalog .btn {
+  flex: 0 0 auto;
+}
