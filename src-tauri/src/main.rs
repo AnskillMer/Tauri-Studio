@@ -13,7 +13,9 @@
 //!   permanent Android upload key generated once in the app data folder and
 //!   reused for every release, so updates keep the same signature.
 //!
-//! macOS and iOS builds/signing are postponed until 2032 and rejected here.
+//! The Tauri Studio app itself is not released for macOS/iOS until 2032, but
+//! generated projects can be built and signed for `macos` and `ios` targets
+//! on a compatible host (macOS for macOS, macOS with Xcode for iOS).
 
 use serde::{Deserialize, Serialize};
 use tauri::Manager;
@@ -24,20 +26,6 @@ use std::time::Instant;
 const MAX_TEXT_FILE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_ARTIFACTS: usize = 80;
 const MAX_ARTIFACT_SCAN_DEPTH: usize = 9;
-
-/// Platforms postponed until 2032. Active directions: Android, Windows, Linux.
-const POSTPONED_PLATFORMS: &[&str] = &["macos", "ios"];
-
-fn postponed_platform(target: &str) -> Option<String> {
-    if POSTPONED_PLATFORMS.contains(&target) {
-        let label = if target == "macos" { "macOS" } else { "iOS" };
-        Some(format!(
-            "Платформа {label} отложена до 2032 года и пока недоступна. Активные направления Tauri Studio: Android, Windows и Linux."
-        ))
-    } else {
-        None
-    }
-}
 
 /* -------------------------------------------------------------------------- */
 /*  Shared types                                                              */
@@ -491,9 +479,6 @@ fn inspect_environment(target: &str) -> EnvironmentReport {
 
 #[tauri::command]
 async fn inspect_build_environment(target: String) -> Result<EnvironmentReport, String> {
-    if let Some(message) = postponed_platform(&target) {
-        return Err(message);
-    }
     tauri::async_runtime::spawn_blocking(move || inspect_environment(&target))
         .await
         .map_err(|e| format!("Не удалось выполнить проверку окружения: {e}"))
@@ -593,9 +578,6 @@ fn verify_signing(target: &str, signing: &SigningCheck) -> SigningCheckResult {
 
 #[tauri::command]
 async fn verify_signing_setup(target: String, signing: SigningCheck) -> Result<SigningCheckResult, String> {
-    if let Some(message) = postponed_platform(&target) {
-        return Ok(SigningCheckResult { ok: false, detail: message });
-    }
     tauri::async_runtime::spawn_blocking(move || verify_signing(&target, &signing))
         .await
         .map_err(|e| format!("Не удалось выполнить проверку подписи: {e}"))
@@ -1334,9 +1316,6 @@ fn run_build(request: BuildRequest) -> Result<BuildResult, String> {
 
 #[tauri::command]
 async fn run_platform_build(request: BuildRequest) -> Result<BuildResult, String> {
-    if let Some(message) = postponed_platform(&request.target) {
-        return Err(message);
-    }
     tauri::async_runtime::spawn_blocking(move || run_build(request))
         .await
         .map_err(|e| format!("Сборочный поток завершился аварийно: {e}"))?

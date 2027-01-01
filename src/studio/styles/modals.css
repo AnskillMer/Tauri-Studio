@@ -539,24 +539,6 @@
   color: var(--ok);
 }
 
-.build-target.is-postponed,
-.build-target.is-postponed:disabled {
-  border-style: dashed;
-  opacity: 0.7;
-}
-
-.build-target.is-postponed:disabled {
-  cursor: not-allowed;
-}
-
-.build-target > small.build-target-postponed {
-  padding: 1px 6px;
-  border: 1px solid var(--warn-border);
-  border-radius: 999px;
-  background: var(--warn-soft);
-  color: var(--warn);
-}
-
 .build-policy-note {
   display: flex;
   align-items: flex-start;
@@ -2029,7 +2011,7 @@
 
 
 /* ---------- Постоянная подпись Android ---------- */
-.signing-postponed-note {
+.signing-platform-note {
   display: flex;
   align-items: flex-start;
   gap: 8px;
@@ -2042,7 +2024,7 @@
   line-height: 1.5;
 }
 
-.signing-postponed-note > svg {
+.signing-platform-note > svg {
   flex: none;
   margin-top: 2px;
   color: var(--warn);

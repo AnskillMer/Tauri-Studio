@@ -18,8 +18,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macOS (and iOS) builds are postponed until 2032; active platforms are
-        # Android, Windows and Linux. Android bundles need the Android SDK/NDK
+        # These bundles are for the Tauri Studio app itself, which is not
+        # released for macOS until 2032; macOS/iOS project targets are built
+        # from Studio on a macOS host. Android bundles need the Android SDK/NDK
         # and are built locally as described in docs/BUILDING-AND-SIGNING.md.
         include:
           - name: linux-x64

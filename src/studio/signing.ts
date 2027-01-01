@@ -67,19 +67,6 @@ export const PLATFORM_SIGNING_LABELS: Record<SigningPlatform, string> = {
   android: 'Android',
 };
 
-/** macOS and iOS are postponed until 2032; Android, Windows and Linux (no signing UI) are active. */
-export const POSTPONED_PLATFORMS: readonly SigningPlatform[] = ['macos', 'ios'];
-export const PLATFORM_POSTPONED_YEAR = 2032;
-
-export function isPlatformPostponed(platform: SigningPlatform): boolean {
-  return POSTPONED_PLATFORMS.includes(platform);
-}
-
-export function platformPostponedMessage(platform: string): string {
-  const label = PLATFORM_SIGNING_LABELS[platform as SigningPlatform] ?? platform;
-  return `Платформа ${label} отложена до ${PLATFORM_POSTPONED_YEAR} года и пока недоступна для сборки и подписи. Активные направления: Android, Windows и Linux.`;
-}
-
 /** A permanent profile keeps the same Android key forever; fields are managed by the stored key. */
 export function isPermanentProfile(profile: SigningProfile): boolean {
   return profile.permanent === true && profile.platform === 'android';
@@ -204,7 +191,6 @@ export function profileIssues(profile: SigningProfile): string[] {
   if (profile.platform === 'macos' || profile.platform === 'ios') {
     if (!profile.macosIdentity?.trim()) issues.push('Укажите identity сертификата (Developer ID Application или Apple Distribution).');
     if (profile.appleTeamId && !/^[A-Z0-9]{10}$/.test(profile.appleTeamId.trim())) issues.push('Apple Team ID состоит из 10 латинских букв и цифр.');
-    issues.push(platformPostponedMessage(profile.platform));
   }
   if (profile.platform === 'android') {
     if (!profile.androidKeystore?.trim()) issues.push(isPermanentProfile(profile) ? 'Постоянный ключ ещё не создан или не загружен.' : 'Укажите путь к вашему keystore (.jks / .keystore).');

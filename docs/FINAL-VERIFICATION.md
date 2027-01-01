@@ -16,7 +16,7 @@
 | Автотесты | `npm test` (Vitest, 9 файлов, 61 тест) | все 61 прошли |
 | Настройки | headless Chrome, `Ctrl+,` | ровно 70 параметров (`data-setting-key`), 10 разделов по 7 параметров + вкладка «Все параметры»; переключение компактной шапки, анимаций, статусбара и метаданных вида применяется сразу; «Сбросить всё» возвращает значения по умолчанию |
 | Контекстные меню (ПКМ) | клики правой кнопкой по узлу, фону холста и вкладке экрана | меню узла — 15 пунктов и 4 разделителя, фон холста — 9 пунктов (включая переключатели сетки, линеек, привязок и «Настройки холста…»), вкладка экрана — 5 пунктов; `Escape` закрывает; у нижнего/правого края меню не выходит за экран |
-| Политика платформ | менеджер сборки, `inspect_build_environment`, `verify_signing_setup`, `run_platform_build`, `build.yml`, `release.yml` | Windows, Linux, Android активны; macOS и iOS отключены в интерфейсе с пометкой «до 2032» и отклоняются Rust-командами; матрица CI и релиза включает только Linux и Windows |
+| Политика платформ | менеджер сборки, менеджер подписей, `inspect_build_environment`, `verify_signing_setup`, `run_platform_build`, `build.yml`, `release.yml` | цели сборки и подписи проектов — Windows, Linux, Android, macOS и iOS; macOS/iOS требуют хоста macOS (iOS — с Xcode); ограничение до 2032 года относится только к самому приложению Tauri Studio, матрица его CI и релиза включает только Linux и Windows |
 | Постоянная подпись Android | `SigningManager` → «Новый» → Android → «Сделать постоянным» | карточка постоянного профиля с alias `tauri-studio-release`, статусом «ключ не создан», предупреждениями; в браузере кнопка «Создать постоянный ключ» честно сообщает, что действие доступно только в настольном приложении |
 | Параметры подписи в настройках | `signLockPermanent`, `signAutoLoadPermanent`, `signDefaultAlias`, `signKeyValidityYears` | защита блокирует alias до создания ключа; отключение автозагрузки останавливает сборку Android с постоянным профилем и понятным сообщением |
 | Аргументы `keytool` | ручной запуск в `/tmp/opencode/keytest` (не в репозитории) | `keytool -genkeypair -keystore test.jks -storetype PKCS12 -storepass … -keypass … -alias tauri-studio-release -keyalg RSA -keysize 4096 -validity 9125 -dname 'CN=Tauri Studio, O=Tauri Studio, C=RU'` создаёт ключ; `keytool -list -v` показывает `SHA256: …` и срок до 2051 г. |
@@ -34,7 +34,7 @@
 
 - `model.test.ts` — значения по умолчанию, стартовый проект (2 экрана, 3 правила, переменная `counter`), roundtrip JSON, размещение мобильного стартового макета в границах экрана, отказ при чужом формате и версии, миграция legacy-файла прототипа.
 - `logic.test.ts` — все операторы `evaluateCondition`, каталог действий, `createAction`, `createCondition`, сводки действий.
-- `signing.test.ts` — обязательные поля профилей, отсутствие паролей в `localStorage`, payload для Windows и iOS, поведение при отсутствии пароля, профиль macOS получает ровно одно замечание об отложенной до 2032 платформе, постоянный профиль Android: определение `isPermanentProfile`, alias по умолчанию, неизменяемость пути keystore, готовность после загрузки сохранённого ключа.
+- `signing.test.ts` — обязательные поля профилей, отсутствие паролей в `localStorage`, payload для Windows и iOS, поведение при отсутствии пароля, профили macOS и iOS доступны как цели подписи и не содержат ограничения до 2032 года, постоянный профиль Android: определение `isPermanentProfile`, alias по умолчанию, неизменяемость пути keystore, готовность после загрузки сохранённого ключа.
 - `settings.test.ts` — ровно 70 параметров, 10 групп по 7, очистка и ограничение значений, сохранение и чтение из `localStorage`, применение к документу (`--ui-font-size`, `--r-*`, `--topbar-h`, `data-animations`, `data-focus-ring`, `data-compact-topbar`).
 - `extensions.test.ts` — SemVer, приём и отклонение манифестов, прохождение каталога, отказ при конфликте, SHA-256 контрольная сумма.
 - `generator.test.ts` — состав генерируемых файлов, экранирование `</script>`, реальная компиляция сгенерированных `App.tsx` + `runtime.tsx` бинарником `tsc --strict` (плюс негативный тест), JSON проекта и манифест.
@@ -53,11 +53,11 @@
 | CI (`ci.yml`, push) | [52972429496](https://github.com/AnskillMer/Tauri-Studio/actions/runs/52972429496) | success: `npm ci`, `npm run typecheck`, `npm test`, `npm run build`, отдельный job `cargo check` |
 | Build desktop bundles (`build.yml`, workflow_dispatch) | [52972435816](https://github.com/AnskillMer/Tauri-Studio/actions/runs/52972435816) | success (3 job: Linux, Windows, macOS) |
 
-Тогда были собраны .deb/.rpm/.AppImage, NSIS/MSI и .dmg; пакеты были **без подписи**. macOS-артефакт относится к прежней матрице и в новой политике платформ больше не собирается.
+Тогда были собраны .deb/.rpm/.AppImage, NSIS/MSI и .dmg; пакеты были **без подписи**. macOS-артефакт относится к прежней матрице самого приложения Tauri Studio и в собственных релизах Studio больше не собирается; сборка проектов под macOS/iOS доступна в Studio на macOS.
 
 ### Состояние после настроек, меню ПКМ и постоянной подписи (коммит `fe72b16`)
 
-Матрица `build.yml` сокращена до Linux x64 и Windows x64 (macOS отложена до 2032, Android требует SDK/NDK и собирается локально по [`BUILDING-AND-SIGNING.md`](BUILDING-AND-SIGNING.md)).
+Матрица `build.yml` сокращена до Linux x64 и Windows x64: собственное приложение Tauri Studio не выпускается для macOS до 2032 года; Android требует SDK/NDK и собирается локально по [`BUILDING-AND-SIGNING.md`](BUILDING-AND-SIGNING.md).
 
 | Workflow | Run | Результат | Что подтверждено |
 | --- | --- | --- | --- |
@@ -98,7 +98,7 @@
 - **Android APK/AAB** не собирались: нужны Android SDK/NDK и переменные среды.
 - **`cargo tauri build` самой Tauri Studio** локально не запускался (в CI проверяется `cargo check` и десктопные пакеты через `tauri build`); `npm run tauri dev` на Linux запускался для проверки подтверждений и системного выбора папки.
 - **Прочие нативные диалоги и Rust-команды из UI** (сохранение/открытие файла проекта, сборка, подпись, обновление) в живом окне Tauri не проверялись: их визуальные прогоны выполнены в браузере на `http://127.0.0.1:5173/`.
-- **iOS/macOS** не собираются до 2032 года.
+- **iOS/macOS** как цели проектов включены, но реальная сборка и подпись под них на хосте Linux не запускались: для macOS нужен хост macOS с Xcode, а macOS/iOS-артефакты в матрицу собственных релизов Tauri Studio (Linux x64 + Windows x64) не входят.
 
 ## Известные ограничения
 

@@ -22,12 +22,9 @@ import {
   hasPermanentKey,
   hasStoredSecrets,
   isPermanentProfile,
-  isPlatformPostponed,
   loadActiveSigning,
   loadSigningProfiles,
-  PLATFORM_POSTPONED_YEAR,
   PLATFORM_SIGNING_LABELS,
-  platformPostponedMessage,
   profileIssues,
   saveActiveSigning,
   saveSigningProfiles,
@@ -62,7 +59,6 @@ function ProfileEditor({
   onSecrets: (patch: Partial<SigningSecrets>) => void;
 }) {
   const permanent = isPermanentProfile(draft);
-  const postponed = isPlatformPostponed(draft.platform);
   return (
     <div className="signing-form">
       <label className="field">
@@ -92,9 +88,9 @@ function ProfileEditor({
 
       {draft.platform === 'macos' || draft.platform === 'ios' ? (
         <>
-          <div className="signing-postponed-note" role="note">
+          <div className="signing-platform-note" role="note">
             <AlertTriangle size={15} />
-            <span><strong>Отложено до {PLATFORM_POSTPONED_YEAR} года.</strong> {platformPostponedMessage(draft.platform)} Полей профиля недостаточно для сборки — платформа отклоняется и в интерфейсе, и в Rust-командах.</span>
+            <span><strong>Цель проекта: {draft.platform === 'macos' ? 'macOS' : 'iOS'}.</strong> Сборка и подпись проекта под эту платформу доступны, но требуют подходящего хоста: macOS-пакеты собираются на macOS, iOS — на macOS с Xcode и provision profile. Само приложение Tauri Studio не выпускается для macOS/iOS до 2032 года.</span>
           </div>
           <label className="field">
             <span>Signing identity <em>имя сертификата в связке ключей</em></span>
@@ -103,23 +99,22 @@ function ProfileEditor({
               value={draft.macosIdentity ?? ''}
               onChange={(event) => onChange({ macosIdentity: event.target.value })}
               placeholder={draft.platform === 'macos' ? 'Developer ID Application: Company (TEAMID)' : 'Apple Distribution: Company (TEAMID)'}
-              disabled={postponed}
               spellCheck={false}
             />
           </label>
           <div className="field-grid-2">
             <label className="field">
               <span>Apple Team ID <em>10 символов</em></span>
-              <input className="text-input mono" value={draft.appleTeamId ?? ''} onChange={(event) => onChange({ appleTeamId: event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10) })} placeholder="ABCDE12345" disabled={postponed} spellCheck={false} />
+              <input className="text-input mono" value={draft.appleTeamId ?? ''} onChange={(event) => onChange({ appleTeamId: event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10) })} placeholder="ABCDE12345" spellCheck={false} />
             </label>
             <label className="field">
               <span>Apple ID <em>для notarization / авто-подписи</em></span>
-              <input className="text-input" value={draft.appleId ?? ''} onChange={(event) => onChange({ appleId: event.target.value })} placeholder="developer@example.com" disabled={postponed} spellCheck={false} autoComplete="off" />
+              <input className="text-input" value={draft.appleId ?? ''} onChange={(event) => onChange({ appleId: event.target.value })} placeholder="developer@example.com" spellCheck={false} autoComplete="off" />
             </label>
           </div>
           <label className="field">
             <span>App-specific password <em>только в памяти</em></span>
-            <input type="password" className="text-input" value={secrets.applePassword ?? ''} onChange={(event) => onSecrets({ applePassword: event.target.value })} placeholder="xxxx-xxxx-xxxx-xxxx" disabled={postponed} autoComplete="new-password" />
+            <input type="password" className="text-input" value={secrets.applePassword ?? ''} onChange={(event) => onSecrets({ applePassword: event.target.value })} placeholder="xxxx-xxxx-xxxx-xxxx" autoComplete="new-password" />
           </label>
           <p className="side-hint">Сертификат и provisioning profile должны быть установлены в связке ключей и Xcode. Для notarization macOS нужны Apple ID и app-specific password; они передаются сборочной команде как переменные окружения <code>APPLE_ID</code> / <code>APPLE_PASSWORD</code> и стираются из памяти при перезагрузке приложения.</p>
         </>
@@ -196,12 +191,6 @@ export default function SigningManager() {
   }
 
   function create(platform: SigningPlatform) {
-    if (isPlatformPostponed(platform)) {
-      const message = platformPostponedMessage(platform);
-      setNotice(message);
-      log('warn', message);
-      return;
-    }
     const profile = createSigningProfile(platform);
     const next = [...profiles, profile];
     persistProfiles(next);
@@ -375,10 +364,6 @@ export default function SigningManager() {
 
   function toggleActive() {
     if (!draft) return;
-    if (isPlatformPostponed(draft.platform)) {
-      setNotice(platformPostponedMessage(draft.platform));
-      return;
-    }
     const next = { ...active };
     if (next[draft.platform] === draft.id) {
       delete next[draft.platform];
@@ -393,10 +378,6 @@ export default function SigningManager() {
 
   async function runCheck() {
     if (!draft) return;
-    if (isPlatformPostponed(draft.platform)) {
-      setCheck({ ok: false, detail: platformPostponedMessage(draft.platform) });
-      return;
-    }
     if (issues.length) {
       setCheck({ ok: false, detail: `Профиль заполнен не полностью: ${issues.join(' ')}` });
       return;
@@ -466,22 +447,17 @@ export default function SigningManager() {
             <div className="signing-create">
               <span className="side-hint">Выберите платформу профиля:</span>
               <div className="signing-create-grid">
-                {PLATFORMS.map((platform) => {
-                  const postponed = isPlatformPostponed(platform);
-                  return (
-                    <button
-                      key={platform}
-                      type="button"
-                      className={`btn btn-ghost btn-sm ${postponed ? 'is-postponed' : ''}`}
-                      onClick={() => create(platform)}
-                      disabled={postponed}
-                      title={postponed ? platformPostponedMessage(platform) : `Создать профиль для ${PLATFORM_SIGNING_LABELS[platform]}`}
-                    >
-                      {platform === 'android' || platform === 'ios' ? <Smartphone size={13} /> : <ShieldCheck size={13} />} {PLATFORM_SIGNING_LABELS[platform]}
-                      {postponed ? <small>до {PLATFORM_POSTPONED_YEAR}</small> : null}
-                    </button>
-                  );
-                })}
+                {PLATFORMS.map((platform) => (
+                  <button
+                    key={platform}
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => create(platform)}
+                    title={`Создать профиль для ${PLATFORM_SIGNING_LABELS[platform]}`}
+                  >
+                    {platform === 'android' || platform === 'ios' ? <Smartphone size={13} /> : <ShieldCheck size={13} />} {PLATFORM_SIGNING_LABELS[platform]}
+                  </button>
+                ))}
               </div>
               {appSettings.signAutoSelectNewProfile ? <span className="side-hint">Новый профиль сразу станет активным для своей платформы (настройка «Автовыбор нового профиля»).</span> : null}
             </div>
@@ -490,7 +466,7 @@ export default function SigningManager() {
             <div className="empty-state">
               <KeyRound size={20} />
               <strong>Профилей пока нет</strong>
-              <span>Создайте профиль для Windows или Android, чтобы подписывать сборки вашими сертификатами. macOS и iOS отложены до {PLATFORM_POSTPONED_YEAR} года.</span>
+              <span>Создайте профиль для Windows, macOS, iOS или Android, чтобы подписывать сборки вашими сертификатами.</span>
             </div>
           ) : null}
           <ul className="signing-profile-list">
@@ -508,7 +484,7 @@ export default function SigningManager() {
                     <span className="signing-profile-text">
                       <strong>{profile.name || 'Без названия'}</strong>
                       <small>
-                        {PLATFORM_SIGNING_LABELS[profile.platform]} · {isPlatformPostponed(profile.platform) ? `отложена до ${PLATFORM_POSTPONED_YEAR}` : ready ? 'заполнен' : 'не заполнен'}
+                        {PLATFORM_SIGNING_LABELS[profile.platform]} · {ready ? 'заполнен' : 'не заполнен'}
                       </small>
                     </span>
                     {isActive ? <Badge tone="success">активен</Badge> : null}
@@ -524,7 +500,8 @@ export default function SigningManager() {
               <li>В профиле хранятся только thumbprint, имя identity, путь к keystore, alias и Apple Team ID — без паролей и закрытых ключей.</li>
               <li>Активный профиль платформы автоматически подставляется в менеджер сборки.</li>
               <li>Закрытый ключ Windows остаётся в хранилище ОС; обычный keystore Android читает Tauri CLI из указанного вами пути.</li>
-              <li>Постоянный ключ Android создаётся один раз в папке данных Tauri Studio: Tauri CLI получает тот же keystore при каждой сборке, поэтому обновления сохраняют подпись. macOS и iOS отложены до {PLATFORM_POSTPONED_YEAR} года.</li>
+              <li>Постоянный ключ Android создаётся один раз в папке данных Tauri Studio: Tauri CLI получает тот же keystore при каждой сборке, поэтому обновления сохраняют подпись.</li>
+              <li>Профили macOS и iOS применяются при сборке проекта под эти платформы на macOS; само приложение Tauri Studio для macOS/iOS не выпускается до 2032 года.</li>
             </ul>
           </div>
         </aside>
@@ -541,8 +518,7 @@ export default function SigningManager() {
                   type="button"
                   className={`btn btn-sm ${active[draft.platform] === draft.id ? 'btn-primary' : 'btn-ghost'}`}
                   onClick={toggleActive}
-                  disabled={isPlatformPostponed(draft.platform)}
-                  title={isPlatformPostponed(draft.platform) ? platformPostponedMessage(draft.platform) : 'Активный профиль автоматически используется менеджером сборки для этой платформы'}
+                  title="Активный профиль автоматически используется менеджером сборки для этой платформы"
                 >
                   <CheckCircle2 size={14} /> {active[draft.platform] === draft.id ? 'Активен для сборок' : 'Сделать активным для сборок'}
                 </button>
@@ -650,7 +626,7 @@ export default function SigningManager() {
               <div className="signing-honesty">
                 <h5>Честные ограничения</h5>
                 <ul>
-                  <li>Проверка Windows доступна только на Windows (через хранилище сертификатов), Android — при установленном <code>keytool</code> из JDK. macOS и iOS отложены до {PLATFORM_POSTPONED_YEAR} года: их профили создавать нельзя, а Rust-команды сборки и проверки отклоняют эти платформы.</li>
+                  <li>Проверка Windows доступна только на Windows (через хранилище сертификатов), Android — при установленном <code>keytool</code> из JDK, macOS и iOS — только на macOS (через связку ключей <code>security</code>). Само приложение Tauri Studio не выпускается для macOS/iOS до 2032 года, но профили и сборки проектов под эти платформы доступны.</li>
                   <li>Срок действия сертификата проверяйте в инструментах платформы: Tauri Studio показывает только базовую доступность.</li>
                   <li>Постоянный ключ Android создаётся через <code>keytool</code> (RSA 4096, PKCS12) и хранится в папке данных приложения. Пароль генерируется случайно, записывается в локальный <code>secrets.json</code> с правами 0600 (на Unix) и не шифруется средствами ОС. Без резервной копии keystore и secrets.json восстановить подпись невозможно.</li>
                   <li>Если активный профиль не выбран или не заполнен, сборка запускается без пользовательской подписи — Tauri CLI подпишет Android отладочным ключом, а desktop-пакеты останутся неподписанными.</li>

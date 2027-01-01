@@ -25,7 +25,7 @@ import {
 } from 'lucide-react';
 import { diagnoseProject } from '../diagnostics';
 import { generateAppFiles, generateProjectJson } from '../generator';
-import { loadActiveSigning, loadSigningProfiles, profileIssues, buildSigningPayload, saveSigningProfiles, setProfileSecrets, isPermanentProfile, platformPostponedMessage, PLATFORM_SIGNING_LABELS, type PermanentAndroidKey, type SigningPlatform, type SigningProfile, type SigningPayload } from '../signing';
+import { loadActiveSigning, loadSigningProfiles, profileIssues, buildSigningPayload, saveSigningProfiles, setProfileSecrets, isPermanentProfile, PLATFORM_SIGNING_LABELS, type PermanentAndroidKey, type SigningPlatform, type SigningProfile, type SigningPayload } from '../signing';
 import { sha256Hex } from '../persistence';
 import { useStudio } from '../store';
 import { Badge, Modal } from './ui';
@@ -91,15 +91,12 @@ const TARGETS: {
   label: string;
   icon: React.ReactNode;
   hostNote: string;
-  /** Only Android, Windows and Linux are active; macOS and iOS are postponed until 2032. */
-  active: boolean;
   formats: { value: string; label: string; hint: string }[];
 }[] = [
   {
     id: 'windows',
     label: 'Windows',
     icon: <Monitor size={15} />,
-    active: true,
     hostNote: 'Сборка MSI/NSIS выполняется только на Windows с установленным Rust MSVC toolchain и WiX/NSIS (Tauri CLI скачивает их сам).',
     formats: [
       { value: 'msi', label: 'MSI', hint: 'Установочный пакет Windows Installer' },
@@ -110,8 +107,7 @@ const TARGETS: {
     id: 'macos',
     label: 'macOS',
     icon: <Apple size={15} />,
-    active: false,
-    hostNote: 'Отложена до 2032 года. Сборка macOS временно недоступна; активные направления: Android, Windows и Linux.',
+    hostNote: 'APP/DMG/PKG собираются только на macOS с Xcode Command Line Tools и macOS SDK; для подписи и notarization нужен Developer ID Application.',
     formats: [
       { value: 'app', label: 'APP', hint: 'Скомпилированное приложение .app' },
       { value: 'dmg', label: 'DMG', hint: 'Образ диска для распространения' },
@@ -122,7 +118,6 @@ const TARGETS: {
     id: 'linux',
     label: 'Linux',
     icon: <Terminal size={15} />,
-    active: true,
     hostNote: 'DEB/RPM/AppImage собираются на Linux; для AppImage и RPM нужны соответствующие системные утилиты (linuxdeploy, rpmbuild).',
     formats: [
       { value: 'deb', label: 'DEB', hint: 'Пакет Debian/Ubuntu' },
@@ -134,7 +129,6 @@ const TARGETS: {
     id: 'android',
     label: 'Android',
     icon: <Smartphone size={15} />,
-    active: true,
     hostNote: 'APK/AAB собираются на любой ОС при установленных Android SDK, NDK, JDK и Rust-таргетах Android.',
     formats: [
       { value: 'apk', label: 'APK', hint: 'Пакет для установки и тестирования' },
@@ -145,8 +139,7 @@ const TARGETS: {
     id: 'ios',
     label: 'iOS',
     icon: <Smartphone size={15} />,
-    active: false,
-    hostNote: 'Отложена до 2032 года. Сборка iOS временно недоступна; активные направления: Android, Windows и Linux.',
+    hostNote: 'IPA собирается только на macOS с Xcode и установленным iOS SDK; для подписи нужен Apple Distribution и provisioning profile.',
     formats: [{ value: 'ipa', label: 'IPA', hint: 'Архив приложения для iOS' }],
   },
 ];
@@ -296,10 +289,6 @@ export default function BuildManager() {
   function chooseTarget(next: BuildTarget) {
     if (building) return;
     const candidate = TARGETS.find((item) => item.id === next)!;
-    if (!candidate.active) {
-      log('warn', platformPostponedMessage(next));
-      return;
-    }
     setTarget(next);
     const nextInfo = candidate;
     setFormat(nextInfo.formats[0].value);
@@ -312,10 +301,6 @@ export default function BuildManager() {
 
   async function checkEnvironment() {
     if (checkingEnv || building) return;
-    if (!targetInfo.active) {
-      setError(platformPostponedMessage(target));
-      return;
-    }
     setCheckingEnv(true);
     setError(null);
     setLogText(`Проверка окружения для цели ${TARGET_LABELS[target]}…`);
@@ -354,10 +339,6 @@ export default function BuildManager() {
     if (building) return;
     setError(null);
     setDigest(null);
-    if (!targetInfo.active) {
-      setError(platformPostponedMessage(target));
-      return;
-    }
     if (errorCount > 0) {
       setError('Сборка не запущена: в проекте есть ошибки. Исправьте их (вкладка «Проблемы») и повторите.');
       return;
@@ -546,19 +527,18 @@ export default function BuildManager() {
             <h4>1 · Целевая платформа</h4>
             <div className="build-targets" role="group" aria-label="Целевая платформа">
               {TARGETS.map((item) => {
-                const compatible = env && item.active ? targetHostCompatible(env.host, item.id) : null;
+                const compatible = env ? targetHostCompatible(env.host, item.id) : null;
                 return (
                   <button
                     key={item.id}
                     type="button"
-                    className={`build-target ${target === item.id ? 'is-active' : ''} ${item.active ? '' : 'is-postponed'}`}
+                    className={`build-target ${target === item.id ? 'is-active' : ''}`}
                     onClick={() => chooseTarget(item.id)}
-                    disabled={building || !item.active}
+                    disabled={building}
                     title={item.hostNote}
                   >
                     {item.icon}
                     <span>{item.label}</span>
-                    {!item.active ? <small className="build-target-postponed">до 2032</small> : null}
                     {compatible === false ? <small className="build-target-warn">не на этом хосте</small> : null}
                     {compatible === true ? <small className="build-target-ok">этот хост</small> : null}
                   </button>
@@ -566,7 +546,7 @@ export default function BuildManager() {
               })}
             </div>
             <p className="side-hint">{targetInfo.hostNote}</p>
-            <p className="build-policy-note"><Info size={13} /> Активные платформы: Android, Windows и Linux. macOS и iOS отложены до 2032 года.</p>
+            <p className="build-policy-note"><Info size={13} /> Доступны цели Windows, Linux, Android, macOS и iOS. Само приложение Tauri Studio не выпускается для macOS и iOS до 2032 года, но проекты можно собирать и подписывать под эти платформы на подходящем хосте.</p>
             <div className="build-format-row">
               <div className="build-format-options" role="group" aria-label="Формат пакета">
                 {targetInfo.formats.map((item) => (
@@ -780,7 +760,7 @@ export default function BuildManager() {
           </section>
 
           <p className="side-hint build-disclaimer">
-            Сборка требует целевую ОС и SDK: Windows-пакеты — на Windows, Android — с Android SDK/NDK/JDK, Linux — на Linux. macOS и iOS отложены до 2032 года и недоступны. Tauri Studio не эмулирует отсутствующие платформы и не подписывает приложения без ваших ключей. Журнал обрезается до {Math.round(buildLogLimit / 1000)} тыс. символов на запись.
+            Сборка требует целевую ОС и SDK: Windows-пакеты — на Windows, macOS — на macOS, iOS — на macOS с Xcode, Android — с Android SDK/NDK/JDK, Linux — на Linux. Само приложение Tauri Studio не выпускается для macOS и iOS до 2032 года, но сборка и подпись проектов под эти платформы доступны. Tauri Studio не эмулирует отсутствующие платформы и не подписывает приложения без ваших ключей. Журнал обрезается до {Math.round(buildLogLimit / 1000)} тыс. символов на запись.
           </p>
         </div>
       </div>

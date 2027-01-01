@@ -6,10 +6,8 @@ import {
   createSigningProfile,
   hasPermanentKey,
   hasStoredSecrets,
-  isPlatformPostponed,
   isPermanentProfile,
   loadSigningProfiles,
-  platformPostponedMessage,
   profileIssues,
   saveSigningProfiles,
   setProfileSecrets,
@@ -45,8 +43,7 @@ describe('профили подписи', () => {
     expect(profileIssues(macos).join(' ')).toMatch(/identity/i);
     expect(profileIssues({ ...macos, macosIdentity: 'Developer ID Application: Example', appleTeamId: 'short' }).join(' ')).toMatch(/Team ID/);
     const macosFilled = profileIssues({ ...macos, macosIdentity: 'Developer ID Application: Example', appleTeamId: 'AB12CD34EF' });
-    expect(macosFilled).toHaveLength(1);
-    expect(macosFilled.join(' ')).toMatch(/2032/);
+    expect(macosFilled).toEqual([]);
 
     const android = createSigningProfile('android');
     expect(profileIssues(android)).toHaveLength(2);
@@ -92,7 +89,7 @@ describe('профили подписи', () => {
   });
 });
 
-describe('постоянная подпись и отложенные платформы', () => {
+describe('постоянная подпись и профили macOS/iOS', () => {
   beforeEach(() => {
     (globalThis as { localStorage?: Storage }).localStorage = memoryStorage();
   });
@@ -100,13 +97,15 @@ describe('постоянная подпись и отложенные платф
     delete (globalThis as { localStorage?: Storage }).localStorage;
   });
 
-  it('macOS и iOS отложены до 2032 года, Android и Windows активны', () => {
-    expect(isPlatformPostponed('macos')).toBe(true);
-    expect(isPlatformPostponed('ios')).toBe(true);
-    expect(isPlatformPostponed('android')).toBe(false);
-    expect(isPlatformPostponed('windows')).toBe(false);
-    expect(platformPostponedMessage('ios')).toMatch(/2032/);
-    expect(platformPostponedMessage('ios')).toMatch(/Android, Windows и Linux/);
+  it('macOS и iOS доступны как цели подписи проектов', () => {
+    for (const platform of ['macos', 'ios'] as const) {
+      const profile = createSigningProfile(platform);
+      expect(profileIssues(profile).join(' ')).toMatch(/identity/i);
+      const filled = { ...profile, macosIdentity: 'Apple Distribution: Example', appleTeamId: 'AB12CD34EF' };
+      expect(profileIssues(filled)).toEqual([]);
+      expect(buildSigningPayload(filled)).toMatchObject({ macosIdentity: 'Apple Distribution: Example', appleTeamId: 'AB12CD34EF' });
+      expect(JSON.stringify(filled)).not.toMatch(/2032/);
+    }
   });
 
   it('постоянный профиль Android требует созданный ключ и отпечаток', () => {

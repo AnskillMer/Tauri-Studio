@@ -1,31 +1,28 @@
 # Сборка и цифровая подпись
 
-## Активные платформы
+## Платформы сборки и подписи проектов
 
-Tauri Studio 0.1.1 развивает три направления: **Android, Windows и Linux**. Сборка и подпись для **macOS и iOS отложены до 2032 года**:
+Tauri Studio 0.1.1 поддерживает цели **Windows, Linux, Android, macOS и iOS**. Ограничение до 2032 года относится только к самому приложению Tauri Studio: его собственные сборки и релизы (`.github/workflows/build.yml` и `.github/workflows/release.yml`) выходят только для Linux x64 и Windows x64. Сборка и подпись **проектов** под macOS и iOS при этом включены в интерфейсе и в Rust-командах.
 
-- в менеджере сборки кнопки macOS и iOS отключены и помечены «до 2032»;
-- в менеджере подписей нельзя создать профиль macOS/iOS, а существующие помечаются как отложенные;
-- Rust-команды `inspect_build_environment`, `verify_signing_setup` и `run_platform_build` отклоняют цели `macos` и `ios` с сообщением об отложенности (даже при вызове в обход интерфейса).
-
-Прежние ветки кода для macOS/iOS в `src-tauri/src/main.rs` сохранены, но через команды недостижимы. В CI (`.github/workflows/build.yml` и `.github/workflows/release.yml`) матрица включает только Linux и Windows.
+macOS-пакеты (APP/DMG/PKG) собираются только на хосте macOS, iOS (IPA) — только на macOS с Xcode и iOS SDK. При несовпадении хоста `inspect_build_environment`, `verify_signing_setup` и `run_platform_build` возвращают понятную ошибку с требованием подходящей ОС.
 
 ## Как работает менеджер сборки
 
 Сборка запускается из desktop-оболочки Tauri Studio (кнопка «Сборка» или меню «Сборка → Менеджер сборки…»). В браузере запуск команд заблокирован с пояснением: доступны только проверка проекта, диагностика и SHA-256.
 
-1. **Проверка окружения** (`inspect_build_environment`) — Node.js, npm, Cargo, Tauri CLI; для Android — JDK, Android SDK, NDK. Для отложенных macOS/iOS команда сразу возвращает ошибку.
+1. **Проверка окружения** (`inspect_build_environment`) — Node.js, npm, Cargo, Tauri CLI; для Android — JDK, Android SDK, NDK. Для macOS проверяются Xcode Command Line Tools и codesign, для iOS — хост macOS, Xcode и iOS SDK; при несовпадении хоста выдаётся понятное сообщение.
 2. **Изолированная папка** `%TEMP%/tauri-studio-builds/<slug(identifier)>` (на Linux — системная временная папка). В неё записывается отдельный Tauri-проект: `src/App.tsx` и `src/runtime.tsx` из генератора, `index.html`, конфигурация Vite и TypeScript, `package.json`, `src-tauri/` с `tauri.conf.json`, `Cargo.toml`, `build.rs` и исходниками. Настройки берутся из текущего проекта: имя, идентификатор, версия, автор, иконка, цель, пользовательский CSS.
 3. **Команды** (реальный вывод пишется в журнал, код возврата проверяется):
    - `cargo tauri icon app-icon.png`;
    - `npm install --no-audit --no-fund`;
    - для Android при отсутствии `src-tauri/gen/android` — `cargo tauri android init`;
-   - `cargo tauri build --bundles <формат>` для Windows (nsis/msi) и Linux (deb/rpm/appimage);
-   - `cargo tauri android build --apk` или `--aab`.
+   - `cargo tauri build --bundles <формат>` для Windows (nsis/msi), Linux (deb/rpm/appimage) и macOS (app/dmg/pkg);
+   - `cargo tauri android build --apk` или `--aab`;
+   - `cargo tauri ios build` для iOS.
 4. **Результат.** Сборка считается успешной только при коде возврата 0 и наличии файлов в каталоге артефактов (`src-tauri/target/<profile>/bundle`, `src-tauri/gen/android/app/build/outputs`). Иначе показывается реальный код возврата и журнал.
 5. **Очистка** удаляет `src-tauri/target`, `dist` и `src-tauri/gen` в папке сборки. История сборок (по умолчанию до 12 записей, журнал до 8000 символов; лимиты меняются в настройках раздела «Сборка») хранится в `localStorage` IDE.
 
-Если хост не совпадает с целевой ОС, сборка отклоняется с объяснением: Windows-пакет собирается на Windows, Android — на хосте с Android SDK/NDK/JDK, Linux — на Linux.
+Если хост не совпадает с целевой ОС, сборка отклоняется с объяснением: Windows-пакет собирается на Windows, macOS — на macOS, iOS — на macOS с Xcode, Android — на хосте с Android SDK/NDK/JDK, Linux — на Linux.
 
 ### Настройки сборки
 
@@ -36,12 +33,14 @@ Tauri Studio 0.1.1 развивает три направления: **Android, 
 - **Windows:** Visual Studio Build Tools с workload «Разработка классических приложений на C++», WebView2 Runtime; для MSI — WiX Toolset. Подпись — сертификат Code Signing в хранилище Windows.
 - **Linux:** GTK3/WebKitGTK development-пакеты, pkg-config, build-essential, librsvg и зависимости выбранного формата (DEB/RPM/AppImage). Подпись пакетов в менеджере подписей не настраивается.
 - **Android:** Android Studio, SDK Platform, Build-Tools, NDK, JDK 17+ (включая `keytool` в PATH); переменные `ANDROID_HOME` (или `ANDROID_SDK_ROOT`) и `NDK_HOME`/`ANDROID_NDK_HOME` (либо NDK внутри Android SDK). Для релиза в Google Play нужен постоянный ключ подписи.
+- **macOS:** хост macOS, Xcode и Command Line Tools; для распространения вне App Store — Developer ID Application сертификат в связке ключей и при необходимости notarization (Apple ID и app-specific password).
+- **iOS:** хост macOS, полная установка Xcode с iOS SDK, Apple Distribution сертификат и provisioning profile; IPA можно экспортировать через Xcode Organizer (Archive → Distribute App).
 
 ## Постоянная подпись Android
 
 Чтобы обновления приложения принимались с той же подписью, ключ Android должен оставаться неизменным от релиза к релизу. В менеджере подписей:
 
-1. Создайте профиль **Android** (кнопки macOS/iOS отключены до 2032 года).
+1. Создайте профиль **Android**.
 2. Нажмите **«Сделать постоянным»**, при необходимости укажите alias (по умолчанию берётся из настройки «Alias постоянного ключа», `tauri-studio-release`), затем **«Создать постоянный ключ»**.
 3. Tauri Studio вызывает Rust-команду `ensure_permanent_android_key`: она через `keytool` выпускает ключ RSA 4096 в хранилище PKCS12 и кладёт его в папку данных приложения:
    - keystore: `<app_data_dir>/signing/<profile-id>.jks`;
@@ -68,6 +67,6 @@ Tauri Studio не выпускает сертификаты для Windows и н
 
 - **Windows:** thumbprint сертификата Code Signing (40 hex-символов). В сгенерированную конфигурацию записываются `bundle.windows.certificateThumbprint`, `digestAlgorithm = sha256` и timestamp URL; сертификат должен быть установлен в хранилище Windows (CurrentUser\My или LocalMachine\My).
 - **Android (обычный профиль):** путь к собственному JKS/keystore, alias и пароли. Передаются как `TAURI_ANDROID_KEYSTORE`, `TAURI_ANDROID_KEYSTORE_PASSWORD`, `TAURI_ANDROID_KEY_ALIAS`, `TAURI_ANDROID_KEY_PASSWORD`. Без своего ключа Tauri CLI подписывает APK/AAB отладочным ключом — такой файл не подходит для публикации.
-- **macOS / iOS:** отложены до 2032 года; профили не создаются, проверка и сборка отклоняются.
+- **macOS / iOS:** signing identity (Developer ID Application для macOS или Apple Distribution для iOS), Apple Team ID (10 символов), Apple ID и app-specific password для notarization/авто-подписи. Данные передаются команде сборки через `APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID`; identity также записывается в `bundle.macOS.signingIdentity`. Проверка профиля через `security find-identity` доступна только на macOS.
 
 Не передавайте приватные ключи в чат, не добавляйте их в Git и не храните пароли в исходном коде. В CI используйте secret store. Успешная компиляция не означает, что пакет подписан.
