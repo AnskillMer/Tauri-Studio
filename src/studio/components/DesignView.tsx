@@ -1,6 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import {
   AlignCenterHorizontal,
+  AlignHorizontalJustifyCenter,
+  AlignHorizontalJustifyEnd,
+  AlignHorizontalJustifyStart,
+  AlignHorizontalSpaceAround,
+  AlignVerticalJustifyCenter,
+  AlignVerticalJustifyEnd,
+  AlignVerticalJustifyStart,
+  AlignVerticalSpaceAround,
   ArrowDown,
   ArrowUp,
   ChevronsDown,
@@ -618,6 +626,20 @@ export default function DesignView() {
           <ToolButton title="Вставить (Ctrl+V)" onClick={() => useStudio.getState().pasteClipboard()} disabled={!useStudio.getState().nodesClipboard}><ClipboardPaste size={14} /></ToolButton>
           <ToolButton title="Удалить (Delete)" onClick={() => useStudio.getState().deleteNodes(selectedIds)} disabled={!selectedIds.length}><Trash2 size={14} /></ToolButton>
         </div>
+        {selectedIds.length >= 2 ? (
+          <div className="toolbar-group align-tools" role="group" aria-label="Выравнивание и распределение">
+            <span className="toolbar-label">Выровнять</span>
+            <IconButton icon={<AlignHorizontalJustifyStart size={15} />} title="Выровнять по левому краю" onClick={() => useStudio.getState().alignSelection('left')} />
+            <IconButton icon={<AlignHorizontalJustifyCenter size={15} />} title="Выровнять по центру по горизонтали" onClick={() => useStudio.getState().alignSelection('centerH')} />
+            <IconButton icon={<AlignHorizontalJustifyEnd size={15} />} title="Выровнять по правому краю" onClick={() => useStudio.getState().alignSelection('right')} />
+            <IconButton icon={<AlignVerticalJustifyStart size={15} />} title="Выровнять по верхнему краю" onClick={() => useStudio.getState().alignSelection('top')} />
+            <IconButton icon={<AlignVerticalJustifyCenter size={15} />} title="Выровнять по центру по вертикали" onClick={() => useStudio.getState().alignSelection('middleV')} />
+            <IconButton icon={<AlignVerticalJustifyEnd size={15} />} title="Выровнять по нижнему краю" onClick={() => useStudio.getState().alignSelection('bottom')} />
+            <span className="toolbar-sep" />
+            <IconButton icon={<AlignHorizontalSpaceAround size={15} />} title="Распределить по горизонтали (мин. 3 компонента)" disabled={selectedIds.length < 3} onClick={() => useStudio.getState().distributeSelection('horizontal')} />
+            <IconButton icon={<AlignVerticalSpaceAround size={15} />} title="Распределить по вертикали (мин. 3 компонента)" disabled={selectedIds.length < 3} onClick={() => useStudio.getState().distributeSelection('vertical')} />
+          </div>
+        ) : null}
         <div className="toolbar-group toolbar-right">
           <ToolButton title="Привязки к сетке и направляющим" active={ui.snapEnabled} onClick={() => setUI({ snapEnabled: !ui.snapEnabled })}><Magnet size={14} /> Привязки</ToolButton>
           <IconButton icon={<Grid3X3 size={15} />} title="Сетка" active={ui.showGrid} onClick={() => setUI({ showGrid: !ui.showGrid })} />

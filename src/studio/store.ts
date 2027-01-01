@@ -21,6 +21,9 @@ import {
   type InstalledExtension,
   type LogicAction,
   type LogicBlock,
+  type LogicBlockNode,
+  type LogicBlockNodeKind,
+  type LogicBlockPort,
   type LogicCondition,
   type LogicRule,
   type NodeProps,
@@ -33,6 +36,14 @@ import {
   type ScreenType,
 } from './model';
 import { createNodeForKind, getComponentDef } from './registry';
+import {
+  connectBlocks,
+  nextBlockPosition,
+  removeBlock,
+  removeWire,
+} from './blockLogic';
+import { createAction, createCondition } from './logicHelpers';
+import { computeAlignment, computeDistribution, nodeBox, type AlignMode, type DistributeAxis } from './align';
 import { autoConnectExtensions } from './extensions';
 import {
   clearAutosave,
@@ -61,7 +72,8 @@ export type ViewMode = 'design' | 'logic' | 'code' | 'preview';
 export type LeftTab = 'project' | 'components' | 'resources' | 'search';
 export type RightTab = 'inspector' | 'hierarchy' | 'events';
 export type BottomTab = 'console' | 'problems';
-export type CodeTab = 'tsx' | 'json' | 'css';
+export type CodeTab = 'tsx' | 'json' | 'css' | 'runtime';
+export type LogicMode = 'rules' | 'blocks';
 
 export interface LogEntry {
   id: string;
@@ -105,7 +117,10 @@ export interface UIState {
   shortcutsOpen: boolean;
   settingsOpen: boolean;
   guideOpen: boolean;
+  commandPaletteOpen: boolean;
+  logicMode: LogicMode;
   logicRuleId: string | null;
+  logicBlockId: string | null;
   previewDevice: DeviceTarget;
   inspectorFilter: string;
 }
@@ -164,6 +179,8 @@ export interface StudioState {
   pasteStyle: () => void;
   groupSelection: () => void;
   ungroupSelection: () => void;
+  alignSelection: (mode: AlignMode) => void;
+  distributeSelection: (axis: DistributeAxis) => void;
   moveLayer: (id: string, direction: 'up' | 'down' | 'top' | 'bottom') => void;
   moveInHierarchy: (dragId: string, targetId: string, position: 'before' | 'after' | 'inside') => void;
   setParent: (id: string, parentId: string | null) => void;
@@ -190,6 +207,15 @@ export interface StudioState {
   updateRule: (id: string, recipe: (rule: LogicRule) => void) => void;
   removeRule: (id: string) => void;
   duplicateRule: (id: string) => void;
+
+  // block logic graph
+  addLogicBlock: (kind: LogicBlockNodeKind, options?: { sourceId?: string; event?: EventType; variable?: string; action?: LogicAction; condition?: LogicCondition; x?: number; y?: number }) => string | null;
+  updateLogicBlock: (id: string, patch: Partial<LogicBlockNode>) => void;
+  moveLogicBlock: (id: string, x: number, y: number) => void;
+  removeLogicBlock: (id: string) => void;
+  connectLogicBlocks: (from: string, fromPort: LogicBlockPort, to: string) => boolean;
+  removeLogicWire: (id: string) => void;
+  clearLogicGraph: () => void;
 
   // extensions and preferences
   installExtension: (extension: InstalledExtension) => void;
@@ -240,7 +266,10 @@ const INITIAL_UI: UIState = {
   shortcutsOpen: false,
   settingsOpen: false,
   guideOpen: false,
+  commandPaletteOpen: false,
+  logicMode: 'rules',
   logicRuleId: null,
+  logicBlockId: initialProject.logicGraph?.nodes[0]?.id ?? null,
   previewDevice: initialProject.target,
   inspectorFilter: '',
 };
@@ -284,6 +313,28 @@ function cleanLogicForRemovedNodes(project: Project, removed: Set<string>): void
     .filter((rule) => rule.blocks.length > 0 || ['onOpen', 'onClose', 'onTimer'].includes(rule.event));
 }
 
+function cleanGraphForRemoved(project: Project, options: { nodes?: Set<string>; screenId?: string }): void {
+  const graph = project.logicGraph;
+  if (!graph) return;
+  const removedNodes = options.nodes ?? new Set<string>();
+  const removedScreen = options.screenId;
+  const shouldRemove = (node: LogicBlockNode): boolean => {
+    if (node.kind === 'event' && node.sourceId) {
+      if (removedNodes.has(node.sourceId)) return true;
+      if (removedScreen && node.sourceId === `screen:${removedScreen}`) return true;
+    }
+    if (node.kind === 'action' && node.action) {
+      if ('targetId' in node.action && removedNodes.has(node.action.targetId)) return true;
+      if (node.action.type === 'navigate' && removedScreen && node.action.screenId === removedScreen) return true;
+    }
+    return false;
+  };
+  const removedBlockIds = new Set(graph.nodes.filter(shouldRemove).map((node) => node.id));
+  if (!removedBlockIds.size) return;
+  graph.nodes = graph.nodes.filter((node) => !removedBlockIds.has(node.id));
+  graph.wires = graph.wires.filter((wire) => !removedBlockIds.has(wire.from) && !removedBlockIds.has(wire.to));
+}
+
 function validateSelection(project: Project, activeScreenId: string, selectedIds: string[]): { activeScreenId: string; selectedIds: string[] } {
   const screen = getScreen(project, activeScreenId) ?? project.screens[0];
   const existing = new Set(screen.nodes.map((node) => node.id));
@@ -314,7 +365,7 @@ export const useStudio = create<StudioState>((set, get) => ({
       level: 'info',
       message: bootEnvelope
         ? `Сессия восстановлена из автосохранения (${new Date(bootEnvelope.savedAt).toLocaleString('ru-RU')}).`
-        : 'Добро пожаловать в Tauri Studio 0.1.5. Документация — в меню «Справка».',
+        : 'Добро пожаловать в Tauri Studio 0.2.0. Документация — в меню «Справка».',
     },
   ],
   problems: [],
@@ -357,7 +408,7 @@ export const useStudio = create<StudioState>((set, get) => ({
       fileHandleKey: options.handleKey ?? null,
       fileName: options.fileName ?? `${sanitizeFileName(normalized.name)}.tauri-studio.json`,
       lastSavedAt: options.markSaved ? nowIso() : null,
-      ui: { ...get().ui, view: 'design', previewDevice: normalized.target, logicRuleId: null },
+      ui: { ...get().ui, view: 'design', previewDevice: normalized.target, logicRuleId: null, logicBlockId: normalized.logicGraph.nodes[0]?.id ?? null },
       recoveredFromAutosave: false,
     });
     void get().autoConnectLibraries({ includeCatalog: options.autoConnectCatalog === true });
@@ -551,6 +602,7 @@ export const useStudio = create<StudioState>((set, get) => ({
       const target = screenOfProject(draft, state.activeScreenId);
       target.nodes = target.nodes.filter((node) => !removed.has(node.id));
       cleanLogicForRemovedNodes(draft, removed);
+      cleanGraphForRemoved(draft, { nodes: removed });
       if (draft.startScreenId === target.id && target.nodes.length === 0) {
         // Starting screen may be empty; that's valid.
       }
@@ -680,6 +732,49 @@ export const useStudio = create<StudioState>((set, get) => ({
     });
     set({ selectedIds: [group.id] });
     get().log('success', `Создана группа из ${roots.length} компонентов.`);
+  },
+
+  alignSelection: (mode) => {
+    const state = get();
+    const screen = screenOfProject(state.project, state.activeScreenId);
+    const selected = new Set(state.selectedIds);
+    const boxes = screen.nodes.filter((node) => selected.has(node.id)).map(nodeBox);
+    const patches = computeAlignment(boxes, mode);
+    if (!Object.keys(patches).length) return;
+    state.mutate((draft) => {
+      const target = screenOfProject(draft, state.activeScreenId);
+      for (const node of target.nodes) {
+        const patch = patches[node.id];
+        if (patch) {
+          node.props.x = Math.round(patch.x);
+          node.props.y = Math.round(patch.y);
+        }
+      }
+    });
+    state.log('info', `Выравнивание: ${mode}.`);
+  },
+
+  distributeSelection: (axis) => {
+    const state = get();
+    const screen = screenOfProject(state.project, state.activeScreenId);
+    const selected = new Set(state.selectedIds);
+    const boxes = screen.nodes.filter((node) => selected.has(node.id)).map(nodeBox);
+    const patches = computeDistribution(boxes, axis);
+    if (!Object.keys(patches).length) {
+      if (boxes.length < 3) state.log('warn', 'Для распределения выберите минимум три компонента.');
+      return;
+    }
+    state.mutate((draft) => {
+      const target = screenOfProject(draft, state.activeScreenId);
+      for (const node of target.nodes) {
+        const patch = patches[node.id];
+        if (patch) {
+          node.props.x = Math.round(patch.x);
+          node.props.y = Math.round(patch.y);
+        }
+      }
+    });
+    state.log('info', axis === 'horizontal' ? 'Распределение по горизонтали.' : 'Распределение по вертикали.');
   },
 
   ungroupSelection: () => {
@@ -832,6 +927,7 @@ export const useStudio = create<StudioState>((set, get) => ({
         for (const block of rule.blocks) block.actions = block.actions.filter((action) => action.type !== 'navigate' || action.screenId !== id);
       }
       draft.logic = draft.logic.filter((rule) => rule.blocks.length > 0 || ['onOpen', 'onClose', 'onTimer'].includes(rule.event));
+      cleanGraphForRemoved(draft, { nodes: nodeIds, screenId: id });
       if (draft.startScreenId === id) draft.startScreenId = draft.screens[0].id;
     });
     if (state.activeScreenId === id) set({ activeScreenId: get().project.screens[0].id, selectedIds: [] });
@@ -979,12 +1075,17 @@ export const useStudio = create<StudioState>((set, get) => ({
           block.actions.forEach(renameAction);
         }
       }
+      for (const node of draft.logicGraph?.nodes ?? []) {
+        if (node.kind === 'condition') renameCondition(node.condition ?? null);
+        if (node.kind === 'action' && node.action) renameAction(node.action);
+      }
     });
   },
 
   removeVariable: (name) => {
     const state = get();
-    const used = state.project.logic.some((rule) => rule.condition?.variable === name || rule.blocks.some((block) => block.condition?.variable === name || block.actions.some((action) => (action.type === 'setVariable' || action.type === 'math') && action.name === name)));
+    const graphUsed = state.project.logicGraph?.nodes.some((node) => (node.kind === 'condition' && node.condition?.variable === name) || (node.kind === 'action' && node.action && (node.action.type === 'setVariable' || node.action.type === 'math') && node.action.name === name));
+    const used = graphUsed || state.project.logic.some((rule) => rule.condition?.variable === name || rule.blocks.some((block) => block.condition?.variable === name || block.actions.some((action) => (action.type === 'setVariable' || action.type === 'math') && action.name === name)));
     if (used) {
       state.log('error', `Переменная ${name} используется в логике. Сначала измените или удалите связанные правила.`);
       return;
@@ -1053,6 +1154,127 @@ export const useStudio = create<StudioState>((set, get) => ({
       draft.logic.splice(index + 1, 0, copy);
     });
     set({ ui: { ...get().ui, logicRuleId: copy.id } });
+  },
+
+  addLogicBlock: (kind, options = {}) => {
+    const state = get();
+    const screen = screenOfProject(state.project, state.activeScreenId);
+    const position = nextBlockPosition(state.project.logicGraph, kind);
+    const x = options.x ?? position.x;
+    const y = options.y ?? position.y;
+    const node: LogicBlockNode =
+      kind === 'event'
+        ? {
+            id: uid('blk'),
+            kind,
+            x,
+            y,
+            sourceId: options.sourceId ?? (options.event === 'onOpen' || options.event === 'onClose' || options.event === 'onTimer' ? `screen:${screen.id}` : state.selectedIds[0] ?? screen.nodes.slice(-1)[0]?.id ?? `screen:${screen.id}`),
+            event: options.event ?? (state.project.logicGraph.nodes.some((item) => item.sourceId === state.selectedIds[0] || item.sourceId === `screen:${screen.id}`) ? 'onOpen' : 'onClick'),
+            ...((options.event ?? 'onClick') === 'onTimer' ? { timerMs: 1000 } : {}),
+          }
+        : kind === 'condition'
+          ? {
+              id: uid('blk'),
+              kind,
+              x,
+              y,
+              condition: options.condition ?? createCondition(options.variable ?? state.project.variables[0]?.name ?? 'counter'),
+            }
+          : {
+              id: uid('blk'),
+              kind,
+              x,
+              y,
+              action: options.action ?? createAction('alert'),
+            };
+    // Event blocks need a valid source for the current screen/node.
+    if (node.kind === 'event') {
+      const sourceId = node.sourceId ?? '';
+      const isScreen = sourceId.startsWith('screen:');
+      if (isScreen) {
+        const screenId = sourceId.slice('screen:'.length);
+        if (!state.project.screens.some((item) => item.id === screenId)) {
+          node.sourceId = `screen:${screen.id}`;
+        }
+        if (!['onOpen', 'onClose', 'onTimer'].includes(node.event ?? '')) node.event = 'onOpen';
+      } else if (!findNode(state.project, sourceId)) {
+        node.sourceId = `screen:${screen.id}`;
+        node.event = ['onOpen', 'onClose', 'onTimer'].includes(node.event ?? '') ? node.event : 'onOpen';
+      }
+      if (node.event === 'onTimer') node.timerMs = Math.max(50, Number(node.timerMs) || 1000);
+      else delete node.timerMs;
+    }
+    state.mutate((draft) => {
+      draft.logicGraph.nodes.push(node);
+    });
+    set({ ui: { ...get().ui, logicMode: 'blocks', logicBlockId: node.id, view: 'logic' } });
+    return node.id;
+  },
+
+  updateLogicBlock: (id, patch) => get().mutate((draft) => {
+    const node = draft.logicGraph.nodes.find((item) => item.id === id);
+    if (!node) return;
+    // Never allow the kind to change through a generic patch.
+    const { kind: _kind, id: _id, ...safe } = patch;
+    Object.assign(node, safe);
+    if (node.kind === 'event') {
+      if (node.event === 'onTimer') node.timerMs = Math.max(50, Number(node.timerMs) || 1000);
+      else delete node.timerMs;
+    }
+  }),
+
+  moveLogicBlock: (id, x, y) => get().mutate((draft) => {
+    const node = draft.logicGraph.nodes.find((item) => item.id === id);
+    if (node) {
+      node.x = Math.max(0, Math.round(x));
+      node.y = Math.max(0, Math.round(y));
+    }
+  }, { history: false }),
+
+  removeLogicBlock: (id) => {
+    const state = get();
+    const exists = state.project.logicGraph.nodes.some((node) => node.id === id);
+    if (!exists) return;
+    state.mutate((draft) => {
+      const next = removeBlock(draft.logicGraph, id);
+      draft.logicGraph = next;
+    });
+    if (state.ui.logicBlockId === id) {
+      set({ ui: { ...get().ui, logicBlockId: get().project.logicGraph.nodes[0]?.id ?? null } });
+    }
+    state.log('info', 'Блок логики удалён вместе со связями.');
+  },
+
+  connectLogicBlocks: (from, fromPort, to) => {
+    const state = get();
+    const result = connectBlocks(state.project.logicGraph, from, fromPort, to);
+    if (result.error) {
+      state.log('warn', result.error);
+      return false;
+    }
+    state.mutate((draft) => {
+      draft.logicGraph = result.graph;
+    });
+    return true;
+  },
+
+  removeLogicWire: (id) => {
+    const state = get();
+    if (!state.project.logicGraph.wires.some((wire) => wire.id === id)) return;
+    state.mutate((draft) => {
+      draft.logicGraph = removeWire(draft.logicGraph, id);
+    });
+  },
+
+  clearLogicGraph: () => {
+    const state = get();
+    if (!state.project.logicGraph.nodes.length) return;
+    state.mutate((draft) => {
+      draft.logicGraph = { nodes: [], wires: [] };
+    });
+    set({ ui: { ...get().ui, logicBlockId: null } });
+    state.log('info', 'Блочная логика очищена.');
   },
 
   installExtension: (extension) => {

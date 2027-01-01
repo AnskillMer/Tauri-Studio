@@ -24,6 +24,7 @@ const GROUPS: ShortcutGroup[] = [
       { keys: mod('K'), label: 'Универсальный поиск по проекту' },
       { keys: mod(','), label: 'Открыть или закрыть настройки (70 параметров)' },
       { keys: ['F5'], label: 'Открыть предпросмотр приложения' },
+      { keys: [IS_MAC ? '⇧' : 'Ctrl', IS_MAC ? '⌘' : 'Shift', 'P'], label: 'Палитра команд (также F1)' },
     ],
   },
   {
@@ -68,14 +69,14 @@ export default function ShortcutsModal() {
   return (
     <Modal
       title="Горячие клавиши"
-      subtitle={`Tauri Studio 0.1.5 · показаны сочетания для ${IS_MAC ? 'macOS (⌘)' : 'Windows/Linux (Ctrl)'}`}
+      subtitle={`Tauri Studio 0.2.0 · показаны сочетания для ${IS_MAC ? 'macOS (⌘)' : 'Windows/Linux (Ctrl)'}`}
       icon={<Keyboard size={17} />}
       size="lg"
       className="shortcuts-modal"
       onClose={() => setUI({ shortcutsOpen: false })}
       footer={
         <>
-          <span className="modal-foot-note">Ctrl+S, Ctrl+O, Ctrl+K и Ctrl+, работают даже из поля ввода; остальные сочетания не срабатывают, когда фокус в поле, редакторе или открыт диалог.</span>
+          <span className="modal-foot-note">Ctrl+S, Ctrl+O, Ctrl+K, Ctrl+, и Ctrl+Shift+P работают даже из поля ввода; остальные сочетания не срабатывают, когда фокус в поле, редакторе или открыт диалог.</span>
           <div className="modal-foot-actions">
             <button type="button" className="btn btn-primary" onClick={() => setUI({ shortcutsOpen: false })}>Понятно</button>
           </div>

@@ -213,6 +213,38 @@ export interface LogicRule {
   blocks: LogicBlock[];
 }
 
+/* -------------------------------------------------------------------------- */
+/*  Block logic graph: visual logic assembled from connected blocks            */
+/* -------------------------------------------------------------------------- */
+
+export type LogicBlockNodeKind = 'event' | 'condition' | 'action';
+export type LogicBlockPort = 'flow' | 'true' | 'false';
+
+export interface LogicBlockNode {
+  id: string;
+  kind: LogicBlockNodeKind;
+  x: number;
+  y: number;
+  /** Event blocks: node id, or `screen:<id>` for screen events. */
+  sourceId?: string;
+  event?: EventType;
+  timerMs?: number;
+  condition?: LogicCondition | null;
+  action?: LogicAction;
+}
+
+export interface LogicWire {
+  id: string;
+  from: string;
+  fromPort: LogicBlockPort;
+  to: string;
+}
+
+export interface LogicGraph {
+  nodes: LogicBlockNode[];
+  wires: LogicWire[];
+}
+
 export interface InstalledExtension {
   id: string;
   name: string;
@@ -277,6 +309,8 @@ export interface Project {
   resources: Resource[];
   variables: ProjectVariable[];
   logic: LogicRule[];
+  /** Block logic: events, conditions and actions joined by wires. */
+  logicGraph: LogicGraph;
   extensions: InstalledExtension[];
   /** Registry npm packages requested by the user for the generated project. */
   npmPackages: NpmPackageRequirement[];
@@ -446,6 +480,7 @@ export function createEmptyProject(name = 'Новое приложение', tar
     resources: [],
     variables: [{ name: 'counter', type: 'number', initial: 0, description: 'Пример переменной для условия или счётчика' }],
     logic: [],
+    logicGraph: { nodes: [], wires: [] },
     extensions: [],
     npmPackages: [],
   };
@@ -703,6 +738,39 @@ export function createStarterProject(name = 'Моё приложение', targe
     condition: null,
     blocks: [{ id: uid('block'), condition: null, actions: [{ id: uid('act'), type: 'goBack' }] }],
   });
+
+  // Starter block-logic chain demonstrating the visual graph editor.
+  if (mainButton) {
+    const eventNode: LogicBlockNode = {
+      id: uid('blk'),
+      kind: 'event',
+      x: 40,
+      y: 90,
+      sourceId: mainButton.id,
+      event: 'onClick',
+    };
+    const logNode: LogicBlockNode = {
+      id: uid('blk'),
+      kind: 'action',
+      x: 340,
+      y: 90,
+      action: { id: uid('act'), type: 'log', message: 'Блочная логика: цепочка из соединённых блоков выполнена' },
+    };
+    const navigateNode: LogicBlockNode = {
+      id: uid('blk'),
+      kind: 'action',
+      x: 640,
+      y: 90,
+      action: { id: uid('act'), type: 'navigate', screenId: second.screen.id },
+    };
+    project.logicGraph = {
+      nodes: [eventNode, logNode, navigateNode],
+      wires: [
+        { id: uid('wire'), from: eventNode.id, fromPort: 'flow', to: logNode.id },
+        { id: uid('wire'), from: logNode.id, fromPort: 'flow', to: navigateNode.id },
+      ],
+    };
+  }
 
   return project;
 }
@@ -985,6 +1053,114 @@ function normalizeLogic(raw: unknown, index: number, allNodeIds: Set<string>, sc
   };
 }
 
+function validateActionRefs(action: LogicAction, path: string, allNodeIds: Set<string>, screenIds: Set<string>): void {
+  if ((action.type === 'setText' || action.type === 'setVisible' || action.type === 'setProperty' || action.type === 'toggleChecked') && !allNodeIds.has(action.targetId)) {
+    fail(`${path}: целевой компонент не найден`);
+  }
+  if (action.type === 'navigate' && !screenIds.has(action.screenId)) fail(`${path}: целевой экран не найден`);
+  if ((action.type === 'setVariable' || action.type === 'math') && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(action.name)) {
+    fail(`${path}: имя переменной должно быть корректным идентификатором`);
+  }
+}
+
+const SCREEN_EVENT_TYPES: EventType[] = ['onOpen', 'onClose', 'onTimer'];
+const ALL_EVENT_TYPES: EventType[] = ['onClick', 'onHover', 'onChange', 'onOpen', 'onClose', 'onTimer'];
+
+function normalizeLogicGraph(raw: unknown, allNodeIds: Set<string>, screenIds: Set<string>): LogicGraph {
+  if (raw === undefined) return { nodes: [], wires: [] };
+  if (!isRecord(raw)) fail('logicGraph: ожидается объект');
+  const nodesRaw = raw.nodes === undefined ? [] : raw.nodes;
+  if (!Array.isArray(nodesRaw)) fail('logicGraph.nodes: ожидается массив');
+  const nodes: LogicBlockNode[] = nodesRaw.map((nodeRaw, index) => {
+    const path = `logicGraph.nodes[${index}]`;
+    if (!isRecord(nodeRaw)) fail(`${path}: блок должен быть объектом`);
+    const id = assertString(nodeRaw.id, `${path}.id`, false);
+    const kind = String(nodeRaw.kind);
+    if (!['event', 'condition', 'action'].includes(kind)) fail(`${path}.kind: неизвестный тип блока`);
+    const x = Number.isFinite(Number(nodeRaw.x)) ? Number(nodeRaw.x) : 0;
+    const y = Number.isFinite(Number(nodeRaw.y)) ? Number(nodeRaw.y) : 0;
+    if (kind === 'event') {
+      const sourceId = assertString(nodeRaw.sourceId, `${path}.sourceId`, false);
+      const event = String(nodeRaw.event);
+      if (!ALL_EVENT_TYPES.includes(event as EventType)) fail(`${path}.event: неизвестное событие`);
+      if (sourceId.startsWith('screen:')) {
+        const sid = sourceId.slice('screen:'.length);
+        if (!screenIds.has(sid)) fail(`${path}.sourceId: экран не найден`);
+        if (!SCREEN_EVENT_TYPES.includes(event as EventType)) fail(`${path}.event: для экрана допустимы onOpen, onClose или onTimer`);
+      } else if (!allNodeIds.has(sourceId)) {
+        fail(`${path}.sourceId: компонент-источник не найден`);
+      }
+      const timerMs = event === 'onTimer' ? Math.max(50, Number(nodeRaw.timerMs) || 1000) : undefined;
+      return {
+        id,
+        kind: 'event',
+        x,
+        y,
+        sourceId,
+        event: event as EventType,
+        ...(timerMs !== undefined ? { timerMs } : {}),
+      };
+    }
+    if (kind === 'condition') {
+      const condition = normalizeCondition(nodeRaw.condition, `${path}.condition`);
+      if (!condition) fail(`${path}.condition: у блока-условия должно быть условие`);
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(condition.variable)) fail(`${path}.condition: некорректное имя переменной`);
+      return { id, kind: 'condition', x, y, condition };
+    }
+    const action = normalizeAction(nodeRaw.action, `${path}.action`);
+    validateActionRefs(action, `${path}.action`, allNodeIds, screenIds);
+    return { id, kind: 'action', x, y, action };
+  });
+  if (new Set(nodes.map((node) => node.id)).size !== nodes.length) fail('logicGraph.nodes: идентификаторы блоков должны быть уникальны');
+  const byId = new Map(nodes.map((node) => [node.id, node]));
+  const wiresRaw = raw.wires === undefined ? [] : raw.wires;
+  if (!Array.isArray(wiresRaw)) fail('logicGraph.wires: ожидается массив');
+  const usedIncoming = new Set<string>();
+  const usedOutgoing = new Set<string>();
+  const wires: LogicWire[] = wiresRaw.map((wireRaw, index) => {
+    const path = `logicGraph.wires[${index}]`;
+    if (!isRecord(wireRaw)) fail(`${path}: связь должна быть объектом`);
+    const from = assertString(wireRaw.from, `${path}.from`, false);
+    const to = assertString(wireRaw.to, `${path}.to`, false);
+    const fromPort = String(wireRaw.fromPort) as LogicBlockPort;
+    const source = byId.get(from);
+    const target = byId.get(to);
+    if (!source) fail(`${path}.from: блок не найден`);
+    if (!target) fail(`${path}.to: блок не найден`);
+    if (from === to) fail(`${path}: блок не может соединяться сам с собой`);
+    if (target.kind === 'event') fail(`${path}.to: к блоку-событию нельзя подключиться`);
+    if (source.kind === 'condition') {
+      if (fromPort !== 'true' && fromPort !== 'false') fail(`${path}.fromPort: у блока-условия есть только выходы true и false`);
+    } else if (fromPort !== 'flow') {
+      fail(`${path}.fromPort: у этого блока только выход flow`);
+    }
+    if (usedIncoming.has(to)) fail(`${path}.to: у блока уже есть входящая связь`);
+    if (usedOutgoing.has(`${from}:${fromPort}`)) fail(`${path}.from: этот выход уже соединён`);
+    usedIncoming.add(to);
+    usedOutgoing.add(`${from}:${fromPort}`);
+    return { id: typeof wireRaw.id === 'string' && wireRaw.id ? wireRaw.id : uid('wire'), from, fromPort, to };
+  });
+  if (new Set(wires.map((wire) => wire.id)).size !== wires.length) fail('logicGraph.wires: идентификаторы связей должны быть уникальны');
+
+  // Reject cycles: block chains must terminate.
+  const next = new Map<string, string[]>();
+  for (const wire of wires) {
+    next.set(wire.from, [...(next.get(wire.from) ?? []), wire.to]);
+  }
+  const state = new Map<string, 0 | 1 | 2>();
+  const visit = (id: string): void => {
+    const current = state.get(id) ?? 0;
+    if (current === 1) fail(`logicGraph: обнаружен цикл связей вокруг блока ${id}`);
+    if (current === 2) return;
+    state.set(id, 1);
+    for (const target of next.get(id) ?? []) visit(target);
+    state.set(id, 2);
+  };
+  for (const node of nodes) visit(node.id);
+
+  return { nodes, wires };
+}
+
 function normalizeExtension(raw: unknown, index: number): InstalledExtension {
   const path = `extensions[${index}]`;
   if (!isRecord(raw)) fail(`${path}: расширение должно быть объектом`);
@@ -1177,19 +1353,14 @@ export function normalizeProject(input: unknown): Project {
   for (const [index, rule] of logic.entries()) {
     for (const [blockIndex, block] of rule.blocks.entries()) {
       for (const [actionIndex, action] of block.actions.entries()) {
-        const path = `logic[${index}].blocks[${blockIndex}].actions[${actionIndex}]`;
-        if ((action.type === 'setText' || action.type === 'setVisible' || action.type === 'setProperty' || action.type === 'toggleChecked') && !allNodeIds.has(action.targetId)) {
-          fail(`${path}: целевой компонент не найден`);
-        }
-        if (action.type === 'navigate' && !screenIds.has(action.screenId)) fail(`${path}: целевой экран не найден`);
-        if ((action.type === 'setVariable' || action.type === 'math') && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(action.name)) {
-          fail(`${path}: имя переменной должно быть корректным идентификатором`);
-        }
+        validateActionRefs(action, `logic[${index}].blocks[${blockIndex}].actions[${actionIndex}]`, allNodeIds, screenIds);
       }
       if (block.condition && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(block.condition.variable)) fail(`logic[${index}].blocks[${blockIndex}].condition: некорректное имя переменной`);
     }
     if (rule.condition && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(rule.condition.variable)) fail(`logic[${index}].condition: некорректное имя переменной`);
   }
+
+  const logicGraph = normalizeLogicGraph(input.logicGraph, allNodeIds, screenIds);
 
   const extensionsRaw = input.extensions === undefined ? [] : input.extensions;
   if (!Array.isArray(extensionsRaw)) fail('extensions: ожидается массив');
@@ -1218,6 +1389,7 @@ export function normalizeProject(input: unknown): Project {
     resources,
     variables,
     logic,
+    logicGraph,
     extensions,
     npmPackages,
   };

@@ -36,6 +36,7 @@ import {
   Sparkles,
   Square,
   Sun,
+  Terminal,
   Undo2,
   Workflow,
   X,
@@ -67,6 +68,7 @@ import BeginnerGuide from './components/BeginnerGuide';
 import SigningManager from './components/SigningManager';
 import SettingsModal from './components/SettingsModal';
 import UpdateModal from './components/UpdateModal';
+import CommandPalette from './components/CommandPalette';
 import { ContextMenu, type ContextMenuRequest } from './components/ContextMenu';
 import { confirmDialog } from './confirm';
 import { Modal } from './components/ui';
@@ -74,6 +76,7 @@ import { applySettingsToDocument } from './settings';
 import { useUpdater } from './useUpdater';
 import { APP_LICENSE, APP_LICENSE_NAME, APP_LICENSE_URL, APP_RELEASES_URL, APP_REPO_URL } from './meta';
 import { shouldShowWelcomeGuide } from './guide';
+import { createStudioCommands, type PaletteCommand } from './commands';
 
 type MenuId = 'file' | 'edit' | 'view' | 'project' | 'build' | 'help';
 
@@ -398,6 +401,11 @@ export default function App() {
         store.setUI({ previewOpen: true });
         return;
       }
+      if ((mod && event.shiftKey && key === 'p') || key === 'f1') {
+        event.preventDefault();
+        store.setUI({ commandPaletteOpen: !store.ui.commandPaletteOpen });
+        return;
+      }
       if (inField) return;
       if (mod && key === 'z') {
         event.preventDefault();
@@ -481,6 +489,21 @@ export default function App() {
   }
 
   const actions = studioActions;
+
+  const paletteCommands = useMemo<PaletteCommand[]>(() => {
+    if (!ui.commandPaletteOpen) return [];
+    return createStudioCommands({
+      getState: () => useStudio.getState(),
+      setUI: (patch) => useStudio.getState().setUI(patch),
+      saveProject: (saveAs) => { void saveProject(saveAs); },
+      openProject: () => { void openProject(); },
+      openUpdates,
+      showAbout: () => setAboutOpen(true),
+      mod: MOD,
+    });
+    // Palette commands are rebuilt whenever the palette opens; while it is closed no work is done.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ui.commandPaletteOpen]);
 
   const menus: { id: MenuId; label: string; items: MenuEntry[] }[] = [
     {
@@ -579,6 +602,8 @@ export default function App() {
       id: 'help',
       label: 'Справка',
       items: [
+        { label: 'Палитра команд…', shortcut: `${MOD}+Shift+P`, icon: <Terminal size={14} />, onSelect: () => setUI({ commandPaletteOpen: true }) },
+        { separator: true },
         { label: 'Обучение для новичков…', icon: <GraduationCap size={14} />, onSelect: () => setUI({ guideOpen: true }) },
         { separator: true },
         { label: 'Горячие клавиши', icon: <Keyboard size={14} />, onSelect: () => setUI({ shortcutsOpen: true }) },
@@ -596,10 +621,10 @@ export default function App() {
   return (
     <div className="app" data-theme={preferences.theme} data-density={preferences.density} data-view={ui.view}>
       <header className="topbar">
-        <div className="brand" title="Tauri Studio 0.1.5 — визуальная IDE для Tauri 2">
+        <div className="brand" title="Tauri Studio 0.2.0 — визуальная IDE для Tauri 2">
           <span className="brand-mark"><Sparkles size={16} /></span>
           <span className="brand-name">Tauri <b>Studio</b></span>
-          <span className="version">0.1.5</span>
+          <span className="version">0.2.0</span>
         </div>
 
         <nav className="menubar" aria-label="Главное меню">
@@ -657,6 +682,7 @@ export default function App() {
             <span>Поиск по проекту</span>
             <kbd>{MOD} K</kbd>
           </button>
+          <IconButton icon={<Terminal size={15} />} title={`Палитра команд (${MOD}+Shift+P или F1)`} active={ui.commandPaletteOpen} onClick={() => setUI({ commandPaletteOpen: true })} />
           <span className="top-separator" />
           <IconButton icon={<Undo2 size={16} />} title={`Отменить (${MOD}+Z)`} onClick={() => actions().undo()} disabled={!canUndo} />
           <IconButton icon={<Redo2 size={16} />} title={`Повторить (${MOD}+Shift+Z)`} onClick={() => actions().redo()} disabled={!canRedo} />
@@ -918,17 +944,18 @@ export default function App() {
           }
         >
           <div className="about-body">
-            <p><strong>Tauri Studio 0.1.5</strong> — визуальный конструктор, редактор стилей и логики, генератор React/TSX-кода и менеджер сборки Tauri 2 в одном приложении. Интерфейс работает и в браузере, и в desktop-оболочке Tauri; нативные сборки и диалоги доступны только в desktop-оболочке.</p>
-            <h4>Что входит в версию 0.1.5</h4>
+            <p><strong>Tauri Studio 0.2.0</strong> — визуальный конструктор, редактор стилей и логики, генератор React/TSX-кода и менеджер сборки Tauri 2 в одном приложении. Интерфейс работает и в браузере, и в desktop-оболочке Tauri; нативные сборки и диалоги доступны только в desktop-оболочке.</p>
+            <h4>Что входит в версию 0.2.0</h4>
             <ul>
-              <li>Оболочка IDE: меню, вкладки экранов, перетаскиваемые границы панелей, светлая и тёмная темы, контекстные меню по ПКМ на холсте, компонентах и вкладках экранов.</li>
+              <li>Оболочка IDE: меню, вкладки экранов, перетаскиваемые границы панелей, светлая и тёмная темы, контекстные меню по ПКМ на холсте, компонентах и вкладках экранов, модальные окна с удержанием фокуса.</li>
+              <li>Палитра команд: 41 команда в 9 категориях, поиск, управление стрелками и Enter, вызов по Ctrl+Shift+P или F1.</li>
               <li>Настройки: 70 параметров в 10 разделах — интерфейс, рабочая область, холст, код, предпросмотр, файлы, журналы, сборка, подпись и расширения.</li>
-              <li>Визуальный конструктор: перетаскивание, изменение размера, поворот, направляющие и привязки, слои и иерархия, группы, отмена и повтор, масштаб.</li>
+              <li>Визуальный конструктор: перетаскивание, изменение размера, поворот, направляющие и привязки, слои и иерархия, группы, отмена и повтор, масштаб, выравнивание и распределение выделения.</li>
               <li>Библиотека компонентов и расширения: встроенные компоненты, локальный каталог и импорт проверенных JSON-манифестов.</li>
               <li>Редактор стилей и инспектор: заливки и градиенты с цветовыми точками, границы, тени, свечение, размытие, типографика, независимые радиусы.</li>
-              <li>Визуальная логика: события, условия, действия, переменные, математика, таймеры, переходы между экранами.</li>
+              <li>Визуальная логика: классические правила и блочный граф из соединённых блоков «Событие → Условие → Действие» с ветвлением «Истина/Ложь», проверкой циклов и недостижимых ветвей; события, условия, действия, переменные, математика, таймеры, переходы между экранами.</li>
               <li>Проекты: создание, открытие, сохранение, автосохранение и восстановление, экраны, окна, ресурсы.</li>
-              <li>Код: Monaco-редактор React/TSX, JSON проекта и пользовательского CSS; универсальный поиск.</li>
+              <li>Код: Monaco-редактор React/TSX, JSON проекта и пользовательского CSS, вкладка Runtime с самодостаточным src/runtime.tsx (просмотр, копирование, скачивание); универсальный поиск.</li>
               <li>Предпросмотр на том же runtime, менеджер сборки с умной установкой окружения и менеджер подписей.</li>
               <li>Автоподключение библиотек: встроенный каталог подключается к новому проекту, зависимости доустанавливаются из каталога, библиотеки по ссылкам компонентов восстанавливаются.</li>
               <li>Обучение для новичков: восемь шагов с прогрессом по реальному проекту, словарь терминов и быстрые переходы.</li>
@@ -948,6 +975,9 @@ export default function App() {
             </ul>
           </div>
         </Modal>
+      ) : null}
+      {ui.commandPaletteOpen ? (
+        <CommandPalette commands={paletteCommands} onClose={() => setUI({ commandPaletteOpen: false })} />
       ) : null}
       {ui.previewOpen ? <PreviewModal /> : null}
       <GlobalSearchModal />

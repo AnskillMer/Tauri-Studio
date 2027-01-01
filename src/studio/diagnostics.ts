@@ -1,4 +1,5 @@
 import { APP_VERSION, deviceSize, normalizeProject, type Project } from './model';
+import { blockNodeTitle, incomingWire, outgoingWire } from './blockLogic';
 import type { Problem } from './store';
 
 /**
@@ -71,6 +72,44 @@ export function diagnoseProject(project: Project): Problem[] {
       if (block.actions.length === 0) {
         problems.push({ id: `empty-block-${rule.id}-${block.id}`, severity: 'info', message: `В правиле «${rule.name}» есть пустой блок действий.` });
       }
+    }
+  }
+
+  // Block logic graph diagnostics: detached blocks, empty branches, unknown variables/targets.
+  const graph = normalized.logicGraph;
+  for (const node of graph.nodes) {
+    const title = blockNodeTitle(node, normalized);
+    if (node.kind === 'event' && !outgoingWire(graph, node.id, 'flow')) {
+      problems.push({ id: `graph-detached-${node.id}`, severity: 'warning', message: `Блок-событие «${title}» ни к чему не подключён и ничего не делает.` });
+    }
+    if (node.kind === 'condition') {
+      if (!outgoingWire(graph, node.id, 'true')) {
+        problems.push({ id: `graph-no-true-${node.id}`, severity: 'info', message: `Условие «${title}»: ветвь «Истина» не соединена.` });
+      }
+      if (!outgoingWire(graph, node.id, 'false')) {
+        problems.push({ id: `graph-no-false-${node.id}`, severity: 'info', message: `Условие «${title}»: ветвь «Ложь» не соединена.` });
+      }
+      if (node.condition && !variables.has(node.condition.variable)) {
+        problems.push({ id: `graph-var-${node.id}`, severity: 'warning', message: `Блок «${title}» использует переменную «${node.condition.variable}», которой нет в списке переменных.` });
+      }
+    }
+    if (node.kind === 'action' && node.action) {
+      const action = node.action;
+      if ((action.type === 'setVariable' || action.type === 'math') && !variables.has(action.name)) {
+        problems.push({ id: `graph-action-var-${node.id}`, severity: 'warning', message: `Блок «${title}» изменяет переменную «${action.name}», не объявленную в проекте.` });
+      }
+      if ('targetId' in action && !allNodeIds.has(action.targetId)) {
+        problems.push({ id: `graph-target-${node.id}`, severity: 'error', message: `Блок «${title}» ссылается на удалённый компонент.` });
+      }
+      if (action.type === 'navigate' && !normalized.screens.some((screen) => screen.id === action.screenId)) {
+        problems.push({ id: `graph-nav-${node.id}`, severity: 'error', message: `Блок «${title}» ведёт на несуществующий экран.` });
+      }
+    }
+    if (node.kind !== 'event' && !incomingWire(graph, node.id)) {
+      problems.push({ id: `graph-orphan-${node.id}`, severity: 'warning', message: `Блок «${title}» не подключён к событию и не выполняется.` });
+    }
+    if (node.kind === 'event' && node.event === 'onTimer' && (node.timerMs ?? 1000) < 50) {
+      problems.push({ id: `graph-timer-${node.id}`, severity: 'warning', message: `Блок «${title}»: интервал таймера меньше 50 мс.` });
     }
   }
 

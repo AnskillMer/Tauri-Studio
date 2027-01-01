@@ -19,6 +19,7 @@ export type AnyProject = {
   resources?: any[];
   variables?: { name: string; type: string; initial: any; [key: string]: any }[];
   logic?: any[];
+  logicGraph?: { nodes?: any[]; wires?: any[] };
   extensions?: { id?: string; components?: { kind: string; baseKind?: string; [key: string]: any }[]; [key: string]: any }[];
   settings?: { desktop?: { width: number; height: number; [key: string]: any }; mobile?: { width: number; height: number; [key: string]: any }; customCss?: string; [key: string]: any };
   /** Дополнительные поля документа проекта (format, version, id, timestamps…). */
@@ -820,6 +821,23 @@ function interpolate(template: string, vars: Record<string, any>): string {
   return String(template ?? '').replace(/\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/g, (_, name: string) => formatValueText(vars[name] ?? ''));
 }
 
+/** Returns the wire leaving a block output port, if it exists. */
+export function graphWireFrom(graph: any, fromId: string, fromPort: string): any | null {
+  const wires = graph && Array.isArray(graph.wires) ? graph.wires : [];
+  return wires.find((wire: any) => wire && wire.from === fromId && wire.fromPort === fromPort) ?? null;
+}
+
+/** Returns event blocks that start a chain for the given source and event. */
+export function graphStartBlocks(graph: any, sourceId: string, event: string): any[] {
+  const nodes = graph && Array.isArray(graph.nodes) ? graph.nodes : [];
+  return nodes.filter((node: any) => node && node.kind === 'event' && node.sourceId === sourceId && node.event === event);
+}
+
+/** Chooses the output port of a condition block from current variable values. */
+export function conditionOutputPort(condition: any, vars: Record<string, any>): 'true' | 'false' {
+  return evaluateCondition(condition, vars) ? 'true' : 'false';
+}
+
 export function evaluateCondition(condition: any, vars: Record<string, any>): boolean {
   if (!condition) return true;
   const left = vars[condition.variable];
@@ -927,9 +945,48 @@ export function GeneratedApp({ project, device, onRuntimeEvent }: { project: Any
         }
       }
     }
-    // executeAction is a stable closure over refs declared below via function hoisting.
+    await runLogicGraph(sourceId, event);
+    // executeAction and runLogicGraph are stable closures over refs declared
+    // below via function hoisting.
     // eslint-disable-next-line no-use-before-define
   }, []);
+
+  /**
+   * Executes connected block logic: event block → action/condition blocks by
+   * wires. Condition blocks pick their true/false output; every action block
+   * follows its single flow output. A per-run visited set and step cap protect
+   * against malformed graphs even though the project validator rejects cycles.
+   */
+  async function runLogicGraph(sourceId: string, event: string): Promise<void> {
+    const graph = projectRef.current.logicGraph;
+    if (!graph || !Array.isArray(graph.nodes) || !Array.isArray(graph.wires)) return;
+    const byId = new Map<string, any>();
+    for (const node of graph.nodes) if (node && typeof node.id === 'string') byId.set(node.id, node);
+    const starts = graphStartBlocks(graph, sourceId, event);
+    for (const start of starts) {
+      let currentId = start.id as string;
+      let port = 'flow';
+      const visited = new Set<string>();
+      for (let step = 0; step < 200; step += 1) {
+        const key = `${currentId}:${port}`;
+        if (visited.has(key)) break;
+        visited.add(key);
+        const wire = graphWireFrom(graph, currentId, port);
+        if (!wire) break;
+        const next = byId.get(wire.to);
+        if (!next || next.kind === 'event') break;
+        currentId = next.id;
+        if (next.kind === 'condition') {
+          port = conditionOutputPort(next.condition, stateRef.current.vars);
+        } else if (next.kind === 'action') {
+          if (next.action) await executeAction(next.action);
+          port = 'flow';
+        } else {
+          break;
+        }
+      }
+    }
+  }
 
   const runRulesRef = useRef(runRules);
   runRulesRef.current = runRules;
@@ -1073,15 +1130,22 @@ export function GeneratedApp({ project, device, onRuntimeEvent }: { project: Any
     void runRulesRef.current(`screen:${screenId}`, 'onOpen');
   }, [screenId]);
 
-  // Timer rules are scoped to the active screen: sourceId = `screen:<id>`.
+  // Timer rules and timer event blocks are scoped to the active screen.
   useEffect(() => {
     const rules = (projectRef.current.logic ?? []).filter(
       (rule: any) => rule.enabled !== false && rule.event === 'onTimer' && rule.sourceId === `screen:${screenId}`,
     );
-    if (!rules.length) return undefined;
-    const timers = rules.map((rule: any) => window.setInterval(() => {
+    const graphTimers = (projectRef.current.logicGraph?.nodes ?? []).filter(
+      (node: any) => node && node.kind === 'event' && node.event === 'onTimer' && node.sourceId === `screen:${screenId}`,
+    );
+    const delays = [
+      ...rules.map((rule: any) => Math.max(50, Number(rule.timerMs) || 1000)),
+      ...graphTimers.map((node: any) => Math.max(50, Number(node.timerMs) || 1000)),
+    ];
+    if (!delays.length) return undefined;
+    const timers = delays.map((delay: number) => window.setInterval(() => {
       void runRulesRef.current(`screen:${screenId}`, 'onTimer');
-    }, Math.max(50, Number(rule.timerMs) || 1000)));
+    }, delay));
     return () => timers.forEach((timer: number) => window.clearInterval(timer));
   }, [screenId]);
 

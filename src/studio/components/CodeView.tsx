@@ -74,6 +74,7 @@ const TAB_META: Record<CodeTab, { label: string; icon: React.ReactNode }> = {
   tsx: { label: 'React TSX', icon: <FileCode2 size={14} /> },
   json: { label: 'JSON проекта', icon: <FileJson2 size={14} /> },
   css: { label: 'Custom CSS', icon: <Paintbrush size={14} /> },
+  runtime: { label: 'Runtime', icon: <ShieldCheck size={14} /> },
 };
 
 async function copyText(text: string): Promise<boolean> {
@@ -127,6 +128,7 @@ export default function CodeView() {
 
   const jsonFromProject = useMemo(() => JSON.stringify(project, null, 2), [project]);
   const tsxSource = useMemo(() => generateReactSource(project, project.target), [project]);
+  const runtimeSource = useMemo(() => generateRuntimeSource(), []);
   const cssFromProject = project.settings.customCss;
 
   const [jsonDraft, setJsonDraft] = useState(jsonFromProject);
@@ -263,7 +265,13 @@ export default function CodeView() {
             <>
               <button type="button" className="btn btn-ghost btn-sm" onClick={() => handleCopy(tsxSource, 'App.tsx')}><Copy size={14} /> Копировать</button>
               <button type="button" className="btn btn-ghost btn-sm" onClick={() => handleDownload(tsxSource, 'App.tsx', 'text/plain', 'React TSX')}><Download size={14} /> Скачать App.tsx</button>
-              <button type="button" className="btn btn-ghost btn-sm" title="Скачать src/runtime.tsx — self-contained runtime, который импортирует App.tsx" onClick={() => handleDownload(generateRuntimeSource(), 'runtime.tsx', 'text/plain', 'Runtime')}><Download size={14} /> Скачать runtime.tsx</button>
+              <button type="button" className="btn btn-ghost btn-sm" title="Скачать src/runtime.tsx — self-contained runtime, который импортирует App.tsx" onClick={() => handleDownload(runtimeSource, 'runtime.tsx', 'text/plain', 'Runtime')}><Download size={14} /> Скачать runtime.tsx</button>
+            </>
+          ) : null}
+          {codeTab === 'runtime' ? (
+            <>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => handleCopy(runtimeSource, 'Runtime')}><Copy size={14} /> Копировать</button>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => handleDownload(runtimeSource, 'runtime.tsx', 'text/plain', 'Runtime')}><Download size={14} /> Скачать runtime.tsx</button>
             </>
           ) : null}
           {codeTab === 'json' ? (
@@ -303,6 +311,12 @@ export default function CodeView() {
           <span>CSS подключается тегом <code>&lt;style&gt;</code> в предпросмотре и сгенерированном приложении. Каждый компонент получает атрибуты <code>data-node-kind</code> (например <code>[data-node-kind="Button"]</code>) и <code>data-node-id</code> — по ним можно точечно переопределять оформление.</span>
         </div>
       ) : null}
+      {codeTab === 'runtime' ? (
+        <div className="code-banner">
+          <ShieldCheck size={14} />
+          <span>Файл <code>src/runtime.tsx</code> — самодостаточный runtime предпросмотра и сгенерированного приложения: рендер компонентов, правила логики и выполнение соединённых блоков. Только для чтения; менеджер сборки копирует его автоматически.</span>
+        </div>
+      ) : null}
 
       {jsonError ? (
         <div className="code-error" role="alert">
@@ -326,6 +340,16 @@ export default function CodeView() {
             path="file:///App.tsx"
             theme={monacoTheme}
             value={tsxSource}
+            options={{ ...editorOptions, readOnly: true, domReadOnly: true }}
+          />
+        ) : null}
+        {codeTab === 'runtime' ? (
+          <Editor
+            key="runtime"
+            language="typescript"
+            path="file:///runtime.tsx"
+            theme={monacoTheme}
+            value={runtimeSource}
             options={{ ...editorOptions, readOnly: true, domReadOnly: true }}
           />
         ) : null}
@@ -382,6 +406,12 @@ export default function CodeView() {
           <>
             <span className={cssDirty ? 'is-dirty' : ''}>{cssDirty ? 'Есть неприменённые изменения' : cssFromProject.trim() ? 'CSS сохранён в проекте' : 'CSS не задан'}</span>
             <span>{cssDraft.split('\n').length} строк</span>
+          </>
+        ) : null}
+        {codeTab === 'runtime' ? (
+          <>
+            <span><CheckCircle2 size={12} /> Самодостаточный runtime · сгенерирован генератором</span>
+            <span>{runtimeSource.split('\n').length} строк</span>
           </>
         ) : null}
       </div>

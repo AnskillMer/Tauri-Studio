@@ -2706,3 +2706,230 @@
 .pc-npm-catalog .btn {
   flex: 0 0 auto;
 }
+
+/* ==========================================================================
+   0.2.0: палитра команд (Ctrl+Shift+P / F1)
+   ========================================================================== */
+.command-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1100;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 10vh 20px 20px;
+  background: var(--backdrop);
+  -webkit-backdrop-filter: blur(5px);
+  backdrop-filter: blur(5px);
+  animation: fade-in 120ms ease both;
+}
+
+.command-palette {
+  display: flex;
+  flex-direction: column;
+  width: min(100%, 640px);
+  max-height: min(70dvh, 560px);
+  border: 1px solid var(--border-2);
+  border-radius: var(--r-xl);
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: var(--shadow-3);
+  overflow: hidden;
+  animation: modal-in 160ms cubic-bezier(0.2, 0.7, 0.3, 1) both;
+}
+
+.command-input-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border);
+  color: var(--accent-2);
+}
+
+.command-input-row > svg {
+  flex: none;
+}
+
+.command-input {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 14px;
+  outline: none;
+}
+
+.command-input::placeholder {
+  color: var(--text-4);
+}
+
+.command-input-row kbd,
+.command-foot kbd {
+  padding: 1px 6px;
+  border: 1px solid var(--border-2);
+  border-radius: 5px;
+  background: var(--panel-2);
+  color: var(--text-2);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.command-list {
+  flex: 1;
+  min-height: 0;
+  padding: 6px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.command-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 10px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--anim), border-color var(--anim);
+}
+
+.command-item:hover,
+.command-item.is-active {
+  border-color: var(--accent-border);
+  background: var(--hover);
+}
+
+.command-item.is-active {
+  background: var(--accent-soft);
+}
+
+.command-category {
+  flex: none;
+  min-width: 74px;
+  padding: 2px 7px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel-2);
+  color: var(--text-3);
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: 0.03em;
+  text-align: center;
+  text-transform: uppercase;
+}
+
+.command-item.is-active .command-category {
+  border-color: var(--accent-border);
+  color: var(--accent-2);
+}
+
+.command-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  flex: 1;
+  min-width: 0;
+}
+
+.command-text strong {
+  font-size: 12.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.command-text small {
+  color: var(--text-3);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.command-shortcut {
+  flex: none;
+  color: var(--text-4);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.command-enter {
+  flex: none;
+  color: var(--text-4);
+}
+
+.command-item.is-active .command-enter {
+  color: var(--accent-2);
+}
+
+.command-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 30px 16px;
+  color: var(--text-3);
+  font-size: 12px;
+  text-align: center;
+}
+
+.command-empty strong {
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.command-empty svg {
+  color: var(--text-4);
+}
+
+.command-foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  flex: none;
+  padding: 8px 14px;
+  border-top: 1px solid var(--border);
+  background: var(--panel-2);
+  color: var(--text-3);
+  font-size: 10.5px;
+}
+
+.command-foot span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.command-foot .command-count {
+  margin-left: auto;
+  color: var(--text-4);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 600px) {
+  .command-backdrop {
+    padding: 16px 10px;
+  }
+
+  .command-category {
+    display: none;
+  }
+
+  .command-foot span:not(.command-count) {
+    display: none;
+  }
+}

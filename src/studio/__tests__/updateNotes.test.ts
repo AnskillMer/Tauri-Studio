@@ -124,16 +124,16 @@ describe('humanizeUpdateError', () => {
 });
 
 describe('метаданные приложения', () => {
-  it('содержат версию 0.1.5, лицензию MPL-2.0 и репозиторий AnskillMer/Tauri-Studio', () => {
-    expect(APP_VERSION).toBe('0.1.5');
+  it('содержат версию 0.2.0, лицензию MPL-2.0 и репозиторий AnskillMer/Tauri-Studio', () => {
+    expect(APP_VERSION).toBe('0.2.0');
     expect(APP_LICENSE).toBe('MPL-2.0');
     expect(APP_REPO).toBe('AnskillMer/Tauri-Studio');
     expect(APP_UPDATE_MANIFEST_URL).toBe('https://github.com/AnskillMer/Tauri-Studio/releases/latest/download/latest.json');
   });
 });
 
-describe('заметки релиза docs/releases/v0.1.5.md', () => {
-  const notes = readFileSync(resolve(process.cwd(), 'docs/releases/v0.1.5.md'), 'utf8');
+describe('заметки релиза docs/releases/v0.2.0.md', () => {
+  const notes = readFileSync(resolve(process.cwd(), 'docs/releases/v0.2.0.md'), 'utf8');
 
   it('содержат русскую и английскую части и разбираются на блоки', () => {
     const sections = parseUpdateNotes(notes);
@@ -144,9 +144,13 @@ describe('заметки релиза docs/releases/v0.1.5.md', () => {
     expect(sections.ru).toContain('Автообновление');
     expect(sections.ru).toContain('npm-пакеты');
     expect(sections.ru).toContain('70 параметров');
+    expect(sections.ru).toContain('Блочная логика');
+    expect(sections.ru).toContain('Tauri-Studio_0.2.0_x64-setup.exe');
     expect(sections.en).toContain('Auto-update');
     expect(sections.en).toContain('npm packages');
     expect(sections.en).toContain('70 settings');
+    expect(sections.en).toContain('Block logic');
+    expect(sections.en).toContain('Tauri-Studio_0.2.0_amd64.AppImage');
     expect(notesToBlocks(sections.ru).length).toBeGreaterThan(5);
     expect(notesToBlocks(sections.en).length).toBeGreaterThan(5);
   });

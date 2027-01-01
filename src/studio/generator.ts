@@ -52,7 +52,7 @@ export default function App() {
 
 /** Self-contained runtime (`src/runtime.tsx`) copied into generated apps. */
 export function generateRuntimeSource(): string {
-  return `// Tauri Studio runtime 0.1.5 — shared by preview and generated apps.\n${runtimeSource}`;
+  return `// Tauri Studio runtime 0.2.0 — shared by preview and generated apps.\n${runtimeSource}`;
 }
 
 /** Complete set of application-specific source files handed to the build manager. */
@@ -82,6 +82,8 @@ export function generateManifest(project: Project): string {
       resources: project.resources.length,
       variables: project.variables.length,
       logicRules: project.logic.length,
+      logicBlocks: project.logicGraph.nodes.length,
+      logicWires: project.logicGraph.wires.length,
       extensions: project.extensions.map((extension) => `${extension.id}@${extension.version}`),
       npmPackages: resolveProjectNpmPackages(project).entries.map((entry) => `${entry.name}@${entry.version} (${entry.source})`),
     },
