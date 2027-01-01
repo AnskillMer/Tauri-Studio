@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { isTauri } from '@tauri-apps/api/core';
 import {
   AlertTriangle,
@@ -667,7 +667,7 @@ export default function CatalogModal() {
     setHistory([]);
   }
 
-  const close = () => setUI({ catalogOpen: false });
+  const close = useCallback(() => setUI({ catalogOpen: false }), [setUI]);
   const sectionMode = isSectionTab(tab);
   const title = selected ? (selected.title || selected.name) : SECTION_TITLE[tab];
 

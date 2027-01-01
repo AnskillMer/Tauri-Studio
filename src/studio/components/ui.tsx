@@ -94,6 +94,8 @@ export function Modal({
   className?: string;
 }) {
   const dialogRef = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   useEffect(() => {
     const dialog = dialogRef.current;
     const previous = document.activeElement as HTMLElement | null;
@@ -102,9 +104,9 @@ export function Modal({
     ).filter((element) => element.offsetParent !== null);
     if (dialog && !dialog.contains(document.activeElement)) dialog.focus();
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && onClose) {
+      if (event.key === 'Escape' && onCloseRef.current) {
         event.stopPropagation();
-        onClose();
+        onCloseRef.current();
         return;
       }
       if (event.key !== 'Tab') return;
@@ -129,7 +131,7 @@ export function Modal({
       window.removeEventListener('keydown', onKeyDown);
       if (previous && document.contains(previous)) previous.focus();
     };
-  }, [onClose]);
+  }, []);
   return (
     <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose?.(); }}>
       <div ref={dialogRef} tabIndex={-1} className={`modal modal-${size} ${className}`} role="dialog" aria-modal="true" aria-label={title}>
