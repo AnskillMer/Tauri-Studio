@@ -52,7 +52,7 @@ export default function App() {
 
 /** Self-contained runtime (`src/runtime.tsx`) copied into generated apps. */
 export function generateRuntimeSource(): string {
-  return `// Tauri Studio runtime 0.1.4 — shared by preview and generated apps.\n${runtimeSource}`;
+  return `// Tauri Studio runtime 0.1.5 — shared by preview and generated apps.\n${runtimeSource}`;
 }
 
 /** Complete set of application-specific source files handed to the build manager. */
