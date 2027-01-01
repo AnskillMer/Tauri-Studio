@@ -19,6 +19,8 @@ import {
   type ExtensionPackage,
 } from '../extensions';
 import { useStudio } from '../store';
+import { resolveProjectNpmPackages } from '../npmPackages';
+import ProjectNpmPackages from './ProjectNpmPackages';
 import { Badge, Modal } from './ui';
 import { confirmDialog } from '../confirm';
 
@@ -53,6 +55,7 @@ export default function ExtensionsManager() {
     maxComponents: appSettings.extMaxComponents,
   }), [appSettings.extCheckVersion, appSettings.extCheckDependencies, appSettings.extCheckConflicts, appSettings.extCheckDangerousKeys, appSettings.extCheckChecksum, appSettings.extMaxManifestKb, appSettings.extMaxComponents]);
 
+  const npmResolution = useMemo(() => resolveProjectNpmPackages(project), [project]);
   const installed = project.extensions;
   const [catalog, setCatalog] = useState<ExtensionPackage[]>(() => BUNDLED_EXTENSION_CATALOG);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -284,6 +287,7 @@ export default function ExtensionsManager() {
                     {pkg.tags.map((tag) => <span className="extension-tag" key={tag}>#{tag}</span>)}
                     <span className="extension-dep">Зависимости: {pkg.dependencies.length ? pkg.dependencies.join(', ') : 'нет'}</span>
                     <span className="extension-dep">Мин. версия Studio: {pkg.minStudioVersion}</span>
+                    {pkg.npmPackages?.length ? <span className="extension-dep">npm-пакеты: {pkg.npmPackages.map((item) => `${item.name}@${item.version}`).join(', ')}</span> : null}
                     {used > 0 ? <span className="extension-dep">На экранах: {used}</span> : null}
                   </div>
                   <ul className="extension-components">
@@ -304,6 +308,14 @@ export default function ExtensionsManager() {
               );
             })}
           </div>
+        </section>
+
+        <section className="extensions-section extensions-npm">
+          <div className="extensions-head">
+            <h4><Package size={15} /> npm-пакеты проекта <span className="meta-count">{npmResolution.dependencies.length}</span></h4>
+            <small>Пакеты ядра и подключённых библиотек дополняются вашими npm-пакетами из реестра. Они попадают в package.json и src/main.tsx сгенерированного приложения и ставятся при сборке; предпросмотр Studio их не загружает.</small>
+          </div>
+          <ProjectNpmPackages showHeading={false} />
         </section>
 
         <p className="side-hint extensions-disclaimer">
