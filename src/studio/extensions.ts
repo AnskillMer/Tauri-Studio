@@ -307,3 +307,187 @@ export function extensionDependencyState(pkg: ExtensionPackage, installed: Insta
   if (missing.length) return { ready: false, missing, reason: `Нужны зависимости: ${missing.join(', ')}` };
   return { ready: true, missing };
 }
+
+
+/* -------------------------------------------------------------------------- */
+/*  Automatic library connection                                              */
+/* -------------------------------------------------------------------------- */
+
+export interface ExtensionInstallWithDependenciesResult {
+  ok: true;
+  extension: InstalledExtension;
+  /** Newly installed or updated packages in dependency order (dependencies first). */
+  added: InstalledExtension[];
+  /** All project extensions after installation. */
+  extensions: InstalledExtension[];
+}
+
+export interface AutoConnectOptions {
+  /** Also connect every bundled catalogue package missing from the project. */
+  includeCatalog?: boolean;
+  /** Extension ids referenced by components on screens (restored from the catalogue if missing). */
+  referencedExtensionIds?: string[];
+  catalog?: ExtensionPackage[];
+  validation?: ExtensionValidationOptions;
+}
+
+export interface AutoConnectResult {
+  installed: InstalledExtension[];
+  added: InstalledExtension[];
+  errors: string[];
+}
+
+function catalogMapOf(catalog: ExtensionPackage[]): Map<string, ExtensionPackage> {
+  return new Map(catalog.map((pkg) => [pkg.id, pkg]));
+}
+
+async function resolveAndInstall(
+  pkg: ExtensionPackage,
+  installedMap: Map<string, InstalledExtension>,
+  catalogMap: Map<string, ExtensionPackage>,
+  options: ExtensionValidationOptions,
+  config: Required<ExtensionValidationOptions>,
+  stack: string[],
+  added: InstalledExtension[],
+): Promise<string | null> {
+  if (stack.includes(pkg.id)) {
+    return `Циклическая зависимость расширений: ${[...stack, pkg.id].join(' → ')}.`;
+  }
+  if (config.checkDependencies) {
+    for (const dependency of pkg.dependencies ?? []) {
+      if (installedMap.has(dependency)) continue;
+      const dependencyPackage = catalogMap.get(dependency);
+      if (!dependencyPackage) {
+        return `Не найдена зависимость «${dependency}» для «${pkg.id}» — установите её манифест вручную.`;
+      }
+      const dependencyError = await resolveAndInstall(
+        dependencyPackage,
+        installedMap,
+        catalogMap,
+        options,
+        config,
+        [...stack, pkg.id],
+        added,
+      );
+      if (dependencyError) return dependencyError;
+    }
+  }
+  const result = await installExtensionPackage(pkg, [...installedMap.values()], options);
+  if (!result.ok) return result.error;
+  installedMap.set(pkg.id, result.extension);
+  const existingIndex = added.findIndex((item) => item.id === result.extension.id);
+  if (existingIndex === -1) added.push(result.extension);
+  else added[existingIndex] = result.extension;
+  return null;
+}
+
+/**
+ * Install a package and silently pull its missing dependencies from the local
+ * catalogue first. A dependency that is not in the catalogue still fails with
+ * a clear message — Studio never pretends a package was installed.
+ */
+export async function installExtensionWithDependencies(
+  pkg: ExtensionPackage,
+  installed: InstalledExtension[],
+  options: ExtensionValidationOptions = {},
+  catalog: ExtensionPackage[] = BUNDLED_EXTENSION_CATALOG,
+): Promise<ExtensionInstallWithDependenciesResult | { ok: false; error: string }> {
+  const config = validationOptions(options);
+  const installedMap = new Map(installed.map((extension) => [extension.id, extension]));
+  const added: InstalledExtension[] = [];
+  const error = await resolveAndInstall(
+    pkg,
+    installedMap,
+    catalogMapOf(catalog),
+    options,
+    config,
+    [],
+    added,
+  );
+  if (error) return { ok: false, error };
+  const extension = installedMap.get(pkg.id);
+  if (!extension) return { ok: false, error: `Расширение «${pkg.id}» не было установлено.` };
+  return { ok: true, extension, added, extensions: [...installedMap.values()] };
+}
+
+/** Whether a package can be installed by resolving its missing dependencies from the catalogue. */
+export function extensionInstallReadiness(
+  pkg: ExtensionPackage,
+  installed: InstalledExtension[],
+  options: ExtensionValidationOptions = {},
+  catalog: ExtensionPackage[] = BUNDLED_EXTENSION_CATALOG,
+): { ready: boolean; missing: string[]; autoResolved: string[]; reason?: string } {
+  const state = extensionDependencyState(pkg, installed);
+  if (state.ready) return { ready: true, missing: [], autoResolved: [] };
+  if (state.reason && !state.missing.length) return { ready: false, missing: [], autoResolved: [], reason: state.reason };
+  const config = validationOptions(options);
+  if (!config.checkDependencies) return { ready: true, missing: state.missing, autoResolved: [] };
+  const catalogIds = new Set(catalog.map((item) => item.id));
+  const unresolvable = state.missing.filter((id) => !catalogIds.has(id));
+  if (unresolvable.length) {
+    return {
+      ready: false,
+      missing: state.missing,
+      autoResolved: state.missing.filter((id) => catalogIds.has(id)),
+      reason: `Нет в каталоге: ${unresolvable.join(', ')} — установите манифест зависимости вручную.`,
+    };
+  }
+  return { ready: true, missing: state.missing, autoResolved: state.missing };
+}
+
+/**
+ * Automatically picks up library elements:
+ * - connects bundled catalogue libraries when `includeCatalog` is set (new project);
+ * - restores packages referenced by components on screens;
+ * - installs missing dependencies of already connected catalogue packages.
+ * Already installed packages are never overwritten, so a deliberate uninstall
+ * stays respected when an existing project is reopened.
+ */
+export async function autoConnectExtensions(
+  installed: InstalledExtension[],
+  options: AutoConnectOptions = {},
+): Promise<AutoConnectResult> {
+  const catalog = options.catalog ?? BUNDLED_EXTENSION_CATALOG;
+  const validation = options.validation ?? {};
+  const config = validationOptions(validation);
+  const catalogMap = catalogMapOf(catalog);
+  const installedMap = new Map(installed.map((extension) => [extension.id, extension]));
+  const added: InstalledExtension[] = [];
+  const errors: string[] = [];
+
+  const installMissingPackage = async (id: string) => {
+    if (installedMap.has(id)) return;
+    const pkg = catalogMap.get(id);
+    if (!pkg) return;
+    const error = await resolveAndInstall(pkg, installedMap, catalogMap, validation, config, [], added);
+    if (error) errors.push(`${pkg.name}: ${error}`);
+  };
+
+  // 1. Missing dependencies of already installed catalogue packages.
+  for (const id of [...installedMap.keys()]) {
+    const pkg = catalogMap.get(id);
+    if (!pkg) continue;
+    for (const dependency of pkg.dependencies ?? []) {
+      await installMissingPackage(dependency);
+    }
+  }
+
+  // 2. Packages referenced by components on project screens.
+  for (const id of options.referencedExtensionIds ?? []) {
+    if (installedMap.has(id)) continue;
+    if (!catalogMap.has(id)) {
+      errors.push(`Компоненты расширения «${id}» есть в проекте, но самого расширения нет в каталоге — установите его манифест вручную.`);
+      continue;
+    }
+    await installMissingPackage(id);
+  }
+
+  // 3. Bundled catalogue libraries for a new project.
+  if (options.includeCatalog) {
+    for (const pkg of catalog) {
+      await installMissingPackage(pkg.id);
+    }
+  }
+
+  return { installed: [...installedMap.values()], added, errors };
+}

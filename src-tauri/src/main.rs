@@ -469,7 +469,7 @@ fn inspect_environment(target: &str) -> EnvironmentReport {
     }
 
     if checks.iter().any(|check| !check.available) {
-        guidance.push("Отсутствующие инструменты не устанавливаются автоматически. Установите их, перезапустите терминал/IDE при необходимости и повторите проверку.".into());
+        guidance.push("Отсутствующие инструменты можно установить кнопкой «Умная установка» (для этого нужны права администратора/polkit или UAC) либо вручную; после установки перезапустите терминал/IDE при необходимости и повторите проверку.".into());
     }
     if target == "android" || target == "ios" {
         guidance.push("Мобильные цели также требуют Rust-таргеты для мобильных платформ; `cargo tauri android init` / `cargo tauri ios init` подскажут, какие `rustup target add` выполнить, если их нет.".into());
@@ -482,6 +482,883 @@ async fn inspect_build_environment(target: String) -> Result<EnvironmentReport, 
     tauri::async_runtime::spawn_blocking(move || inspect_environment(&target))
         .await
         .map_err(|e| format!("Не удалось выполнить проверку окружения: {e}"))
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Smart environment installation                                            */
+/* -------------------------------------------------------------------------- */
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct InstallStep {
+    id: String,
+    title: String,
+    description: String,
+    command: String,
+    available: bool,
+    reason: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct InstallPlan {
+    target: String,
+    host: String,
+    missing: Vec<String>,
+    steps: Vec<InstallStep>,
+    note: String,
+}
+
+struct StepCommand {
+    program: String,
+    args: Vec<String>,
+}
+
+struct PlannedStep {
+    id: String,
+    title: String,
+    description: String,
+    commands: Vec<StepCommand>,
+    available: bool,
+    reason: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct InstallResult {
+    success: bool,
+    log: String,
+    executed: Vec<String>,
+    failed: Vec<String>,
+    remaining: EnvironmentReport,
+    notes: Vec<String>,
+}
+
+fn valid_build_target(target: &str) -> bool {
+    matches!(target, "windows" | "macos" | "linux" | "android" | "ios")
+}
+
+fn missing_check_names(report: &EnvironmentReport) -> Vec<String> {
+    report.checks.iter().filter(|check| !check.available).map(|check| check.name.clone()).collect()
+}
+
+fn missing_any(missing: &[String], names: &[&str]) -> bool {
+    names.iter().any(|name| missing.iter().any(|item| item == name))
+}
+
+fn simple_command(program: &str, args: &[&str]) -> StepCommand {
+    StepCommand {
+        program: program.into(),
+        args: args.iter().map(|arg| arg.to_string()).collect(),
+    }
+}
+
+fn display_command(command: &StepCommand) -> String {
+    let mut parts = vec![command.program.clone()];
+    for arg in &command.args {
+        if arg.chars().any(|c| c.is_whitespace() || c == '"' || c == '\'') {
+            parts.push(format!("{:?}", arg));
+        } else {
+            parts.push(arg.clone());
+        }
+    }
+    parts.join(" ")
+}
+
+fn display_commands(commands: &[StepCommand]) -> String {
+    commands.iter().map(display_command).collect::<Vec<_>>().join(" && ")
+}
+
+#[derive(Clone, Copy)]
+enum LinuxPackageManager {
+    Apt,
+    Dnf,
+    Pacman,
+    Zypper,
+}
+
+fn detect_linux_package_manager() -> Option<LinuxPackageManager> {
+    let candidates: [(&str, LinuxPackageManager); 4] = [
+        ("apt-get", LinuxPackageManager::Apt),
+        ("dnf", LinuxPackageManager::Dnf),
+        ("pacman", LinuxPackageManager::Pacman),
+        ("zypper", LinuxPackageManager::Zypper),
+    ];
+    for (program, manager) in candidates {
+        if command_exists(program, &["--version"]) {
+            return Some(manager);
+        }
+    }
+    None
+}
+
+fn is_root_user() -> bool {
+    Command::new("id")
+        .arg("-u")
+        .output()
+        .map(|output| output.status.success() && String::from_utf8_lossy(&output.stdout).trim() == "0")
+        .unwrap_or(false)
+}
+
+fn linux_privilege_prefix() -> Result<Vec<String>, String> {
+    if is_root_user() {
+        return Ok(Vec::new());
+    }
+    if command_exists("pkexec", &["--version"]) {
+        return Ok(vec!["pkexec".into()]);
+    }
+    let sudo_ok = Command::new("sudo")
+        .args(["-n", "true"])
+        .output()
+        .map(|output| output.status.success())
+        .unwrap_or(false);
+    if sudo_ok {
+        return Ok(vec!["sudo".into()]);
+    }
+    Err("Нужны права администратора: запустите Tauri Studio от root, установите pkexec (polkit) или разрешите sudo без пароля. Пароль в Tauri Studio не запрашивается.".into())
+}
+
+fn package_install_command(prefix: &[String], manager: LinuxPackageManager, packages: &[&str]) -> StepCommand {
+    let (program, mut args): (&str, Vec<String>) = match manager {
+        LinuxPackageManager::Apt => (
+            "env",
+            vec![
+                "DEBIAN_FRONTEND=noninteractive".into(),
+                "apt-get".into(),
+                "install".into(),
+                "-y".into(),
+            ],
+        ),
+        LinuxPackageManager::Dnf => ("dnf", vec!["install".into(), "-y".into()]),
+        LinuxPackageManager::Pacman => ("pacman", vec!["-S".into(), "--needed".into(), "--noconfirm".into()]),
+        LinuxPackageManager::Zypper => ("zypper", vec!["-n".into(), "install".into()]),
+    };
+    args.extend(packages.iter().map(|package| package.to_string()));
+    if let Some(first) = prefix.first() {
+        let mut full = prefix[1..].to_vec();
+        full.push(program.into());
+        full.extend(args);
+        StepCommand { program: first.clone(), args: full }
+    } else {
+        StepCommand { program: program.into(), args }
+    }
+}
+
+fn linux_system_packages(manager: LinuxPackageManager, missing: &[String]) -> Vec<&'static str> {
+    let need_webkit = missing_any(missing, &["WebKitGTK 4.1", "GTK 3", "pkg-config"]);
+    let need_rpm = missing_any(missing, &["rpmbuild"]);
+    let need_deb = missing_any(missing, &["dpkg-deb"]);
+    let mut packages: Vec<&'static str> = Vec::new();
+    match manager {
+        LinuxPackageManager::Apt => {
+            if need_webkit {
+                packages.extend([
+                    "libwebkit2gtk-4.1-dev",
+                    "build-essential",
+                    "curl",
+                    "wget",
+                    "file",
+                    "libxdo-dev",
+                    "libssl-dev",
+                    "libayatana-appindicator3-dev",
+                    "librsvg2-dev",
+                    "patchelf",
+                    "pkg-config",
+                ]);
+            }
+            if need_rpm {
+                packages.push("rpm");
+            }
+            if need_deb {
+                packages.push("dpkg-dev");
+            }
+        }
+        LinuxPackageManager::Dnf => {
+            if need_webkit {
+                packages.extend([
+                    "webkit2gtk4.1-devel",
+                    "gcc",
+                    "gcc-c++",
+                    "make",
+                    "openssl-devel",
+                    "curl",
+                    "wget",
+                    "file",
+                    "libxdo-devel",
+                    "libappindicator-gtk3-devel",
+                    "librsvg2-devel",
+                    "patchelf",
+                    "pkgconf-pkg-config",
+                ]);
+            }
+            if need_rpm {
+                packages.push("rpm-build");
+            }
+            if need_deb {
+                packages.push("dpkg");
+            }
+        }
+        LinuxPackageManager::Pacman => {
+            if need_webkit {
+                packages.extend([
+                    "webkit2gtk-4.1",
+                    "base-devel",
+                    "curl",
+                    "wget",
+                    "file",
+                    "openssl",
+                    "xdotool",
+                    "libayatana-appindicator",
+                    "librsvg",
+                    "patchelf",
+                    "pkgconf",
+                ]);
+            }
+            if need_rpm || need_deb {
+                packages.push("rpm-tools");
+            }
+        }
+        LinuxPackageManager::Zypper => {
+            if need_webkit {
+                packages.extend([
+                    "webkit2gtk4.1-devel",
+                    "gcc",
+                    "gcc-c++",
+                    "make",
+                    "libopenssl-devel",
+                    "curl",
+                    "wget",
+                    "file",
+                    "libxdo-devel",
+                    "libappindicator3-devel",
+                    "librsvg-devel",
+                    "patchelf",
+                    "pkg-config",
+                ]);
+            }
+            if need_rpm || need_deb {
+                packages.push("rpm-build");
+            }
+        }
+    }
+    packages
+}
+
+fn linux_node_packages(manager: LinuxPackageManager) -> Vec<&'static str> {
+    match manager {
+        LinuxPackageManager::Zypper => vec!["nodejs", "npm"],
+        _ => vec!["nodejs", "npm"],
+    }
+}
+
+fn linux_java_packages(manager: LinuxPackageManager) -> Vec<&'static str> {
+    match manager {
+        LinuxPackageManager::Apt => vec!["openjdk-17-jdk"],
+        LinuxPackageManager::Dnf => vec!["java-17-openjdk-devel"],
+        LinuxPackageManager::Pacman => vec!["jdk17-openjdk"],
+        LinuxPackageManager::Zypper => vec!["java-17-openjdk-devel"],
+    }
+}
+
+fn linux_adb_packages(manager: LinuxPackageManager) -> Vec<&'static str> {
+    match manager {
+        LinuxPackageManager::Apt => vec!["adb"],
+        _ => vec!["android-tools"],
+    }
+}
+
+fn winget_available() -> bool {
+    command_exists("winget", &["--version"])
+}
+
+fn winget_command(package_id: &str, extra: &[&str]) -> StepCommand {
+    let mut args = vec![
+        "install".to_string(),
+        "--id".to_string(),
+        package_id.to_string(),
+        "-e".to_string(),
+        "--accept-package-agreements".to_string(),
+        "--accept-source-agreements".to_string(),
+    ];
+    args.extend(extra.iter().map(|value| value.to_string()));
+    StepCommand { program: "winget".into(), args }
+}
+
+fn brew_available() -> bool {
+    command_exists("brew", &["--version"])
+}
+
+fn make_step(
+    id: &str,
+    title: &str,
+    description: &str,
+    commands: Vec<StepCommand>,
+    available: bool,
+    reason: Option<String>,
+) -> PlannedStep {
+    PlannedStep {
+        id: id.into(),
+        title: title.into(),
+        description: description.into(),
+        commands,
+        available,
+        reason,
+    }
+}
+
+fn build_install_steps(target: &str, report: &EnvironmentReport) -> Vec<PlannedStep> {
+    let host = host_name();
+    let missing = missing_check_names(report);
+    let mut steps: Vec<PlannedStep> = Vec::new();
+
+    // Base toolchain checks shared by every target. Installation method is
+    // chosen for the current host, while Android/iOS SDK notes depend on target.
+    let need_node = missing_any(&missing, &["Node.js", "npm"]);
+    let need_rust = missing_any(&missing, &["Rust / Cargo", "rustc"]);
+    let need_tauri_cli = missing_any(&missing, &["Tauri CLI"]);
+    let need_java = missing_any(&missing, &["Java (JDK)"]);
+    let need_adb = missing_any(&missing, &["adb"]);
+
+    let mut rust_step_available = false;
+
+    match host {
+        "linux" => {
+            let manager = detect_linux_package_manager();
+            let privilege = linux_privilege_prefix();
+            let pm_reason = match (manager, &privilege) {
+                (None, _) => Some("Не найден поддерживаемый пакетный менеджер (apt-get, dnf, pacman или zypper). Установите зависимости вручную.".to_string()),
+                (Some(_), Err(error)) => Some(error.clone()),
+                (Some(_), Ok(_)) => None,
+            };
+
+            if target == "linux" {
+                if let Some(manager) = manager {
+                    let packages = linux_system_packages(manager, &missing);
+                    if !packages.is_empty() {
+                        let available = pm_reason.is_none();
+                        let commands = if available {
+                            vec![package_install_command(privilege.as_ref().unwrap_or(&Vec::new()), manager, &packages)]
+                        } else {
+                            Vec::new()
+                        };
+                        steps.push(make_step(
+                            "linux-system",
+                            "Системные библиотеки Linux",
+                            "WebKitGTK 4.1, GTK 3, pkg-config, компилятор и инструменты упаковки DEB/RPM для сборки Tauri.",
+                            commands,
+                            available,
+                            pm_reason.clone(),
+                        ));
+                    }
+                } else if !linux_system_packages(LinuxPackageManager::Apt, &missing).is_empty() {
+                    steps.push(make_step(
+                        "linux-system",
+                        "Системные библиотеки Linux",
+                        "WebKitGTK 4.1, GTK 3, pkg-config, компилятор и инструменты упаковки DEB/RPM для сборки Tauri.",
+                        Vec::new(),
+                        false,
+                        pm_reason.clone(),
+                    ));
+                }
+            }
+
+            if need_node {
+                let available = manager.is_some() && pm_reason.is_none();
+                let commands = match (available, manager) {
+                    (true, Some(manager)) => vec![package_install_command(privilege.as_ref().unwrap_or(&Vec::new()), manager, &linux_node_packages(manager))],
+                    _ => Vec::new(),
+                };
+                steps.push(make_step(
+                    "node",
+                    "Node.js и npm",
+                    "Нужны для Vite, установки npm-зависимостей и сборки frontend сгенерированного приложения.",
+                    commands,
+                    available,
+                    if available { None } else { pm_reason.clone() },
+                ));
+            }
+
+            if need_java {
+                let available = manager.is_some() && pm_reason.is_none();
+                let commands = match (available, manager) {
+                    (true, Some(manager)) => vec![package_install_command(privilege.as_ref().unwrap_or(&Vec::new()), manager, &linux_java_packages(manager))],
+                    _ => Vec::new(),
+                };
+                steps.push(make_step(
+                    "java",
+                    "JDK 17",
+                    "Нужен для Android Gradle Plugin и keytool при сборке под Android.",
+                    commands,
+                    available,
+                    if available { None } else { pm_reason.clone() },
+                ));
+            }
+
+            if need_adb {
+                let available = manager.is_some() && pm_reason.is_none();
+                let commands = match (available, manager) {
+                    (true, Some(manager)) => vec![package_install_command(privilege.as_ref().unwrap_or(&Vec::new()), manager, &linux_adb_packages(manager))],
+                    _ => Vec::new(),
+                };
+                steps.push(make_step(
+                    "adb",
+                    "adb (Android Platform Tools)",
+                    "Необязательный инструмент отладки и установки APK на устройство.",
+                    commands,
+                    available,
+                    if available { None } else { pm_reason.clone() },
+                ));
+            }
+
+            if need_rust {
+                let curl_available = command_exists("curl", &["--version"]);
+                let system_installs_curl = steps.iter().any(|step| step.id == "linux-system" && step.available);
+                rust_step_available = curl_available || system_installs_curl;
+                let commands = if rust_step_available {
+                    vec![StepCommand {
+                        program: "sh".into(),
+                        args: vec![
+                            "-c".into(),
+                            "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path".into(),
+                        ],
+                    }]
+                } else {
+                    Vec::new()
+                };
+                steps.push(make_step(
+                    "rust",
+                    "Rust (rustup, cargo, rustc)",
+                    "Устанавливает стабильный Rust и Cargo в ~/.cargo. После установки Tauri Studio добавит ~/.cargo/bin в PATH текущего процесса; для терминала может понадобиться перезапуск.",
+                    commands,
+                    rust_step_available,
+                    if rust_step_available { None } else { Some("Не найден curl — установите его вручную и повторите умную установку.".into()) },
+                ));
+            }
+
+            if need_tauri_cli {
+                let cargo_available = !need_rust || rust_step_available;
+                let commands = if cargo_available {
+                    vec![simple_command("cargo", &["install", "tauri-cli", "--version", "^2", "--locked"])]
+                } else {
+                    Vec::new()
+                };
+                steps.push(make_step(
+                    "tauri-cli",
+                    "Tauri CLI 2",
+                    "Команда `cargo tauri` для сборки пакетов. Ставится из crates.io через Cargo (сборка может занять несколько минут).",
+                    commands,
+                    cargo_available,
+                    if cargo_available { None } else { Some("Сначала нужен Rust/Cargo — установите его вручную.".into()) },
+                ));
+            }
+        }
+        "windows" => {
+            let winget_ok = winget_available();
+            let winget_reason = if winget_ok {
+                None
+            } else {
+                Some("winget не найден. Установите App Installer из Microsoft Store или поставьте зависимости вручную.".to_string())
+            };
+
+            if need_node {
+                steps.push(make_step(
+                    "node",
+                    "Node.js LTS и npm",
+                    "Нужны для Vite и npm install при сборке сгенерированного приложения.",
+                    if winget_ok { vec![winget_command("OpenJS.NodeJS.LTS", &[])] } else { Vec::new() },
+                    winget_ok,
+                    winget_reason.clone(),
+                ));
+            }
+
+            if need_java {
+                steps.push(make_step(
+                    "java",
+                    "JDK 17 (Temurin)",
+                    "Нужен для Android Gradle Plugin и keytool при сборке под Android.",
+                    if winget_ok { vec![winget_command("EclipseAdoptium.Temurin.17.JDK", &[])] } else { Vec::new() },
+                    winget_ok,
+                    winget_reason.clone(),
+                ));
+            }
+
+            if need_adb {
+                steps.push(make_step(
+                    "adb",
+                    "adb (Android Platform Tools)",
+                    "Необязательный инструмент отладки и установки APK на устройство.",
+                    if winget_ok { vec![winget_command("Google.PlatformTools", &[])] } else { Vec::new() },
+                    winget_ok,
+                    winget_reason.clone(),
+                ));
+            }
+
+            if need_rust {
+                rust_step_available = winget_ok;
+                steps.push(make_step(
+                    "rust",
+                    "Rust (rustup)",
+                    "Ставит rustup и стабильный MSVC-тулчейн Rust. После установки откройте новый терминал, если cargo не найдётся сразу.",
+                    if winget_ok { vec![winget_command("Rustlang.Rustup", &[])] } else { Vec::new() },
+                    winget_ok,
+                    winget_reason.clone(),
+                ));
+            }
+
+            if need_tauri_cli {
+                let cargo_available = !need_rust || rust_step_available;
+                steps.push(make_step(
+                    "tauri-cli",
+                    "Tauri CLI 2",
+                    "Команда `cargo tauri` для сборки MSI/NSIS. Ставится из crates.io через Cargo.",
+                    if cargo_available { vec![simple_command("cargo", &["install", "tauri-cli", "--version", "^2", "--locked"])] } else { Vec::new() },
+                    cargo_available,
+                    if cargo_available { None } else { Some("Сначала нужен Rust/Cargo.".into()) },
+                ));
+            }
+
+            if missing_any(&missing, &["MSVC Build Tools"]) {
+                steps.push(make_step(
+                    "msvc",
+                    "Visual Studio Build Tools (C++)",
+                    "Workload «Разработка классических приложений на C++» для компиляции Rust на Windows. winget может запросить права администратора (UAC), установка занимает несколько минут.",
+                    if winget_ok {
+                        vec![winget_command(
+                            "Microsoft.VisualStudio.2022.BuildTools",
+                            &[
+                                "--override",
+                                "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended",
+                            ],
+                        )]
+                    } else {
+                        Vec::new()
+                    },
+                    winget_ok,
+                    winget_reason.clone(),
+                ));
+            }
+
+            if missing_any(&missing, &["WebView2 Runtime"]) {
+                steps.push(make_step(
+                    "webview2",
+                    "Microsoft Edge WebView2 Runtime",
+                    "Системный компонент, в котором работает интерфейс Tauri-приложения.",
+                    if winget_ok { vec![winget_command("Microsoft.EdgeWebView2Runtime", &[])] } else { Vec::new() },
+                    winget_ok,
+                    winget_reason.clone(),
+                ));
+            }
+        }
+        "macos" => {
+            let brew_ok = brew_available();
+            let brew_reason = if brew_ok {
+                None
+            } else {
+                Some("Homebrew не найден. Установите Homebrew с brew.sh или поставьте зависимости вручную.".to_string())
+            };
+
+            if need_node {
+                steps.push(make_step(
+                    "node",
+                    "Node.js и npm",
+                    "Нужны для Vite и npm install при сборке сгенерированного приложения.",
+                    if brew_ok { vec![simple_command("brew", &["install", "node"])] } else { Vec::new() },
+                    brew_ok,
+                    brew_reason.clone(),
+                ));
+            }
+
+            if need_java {
+                steps.push(make_step(
+                    "java",
+                    "OpenJDK 17",
+                    "Нужен для Android Gradle Plugin и keytool при сборке под Android.",
+                    if brew_ok { vec![simple_command("brew", &["install", "openjdk@17"])] } else { Vec::new() },
+                    brew_ok,
+                    brew_reason.clone(),
+                ));
+            }
+
+            if need_adb {
+                steps.push(make_step(
+                    "adb",
+                    "adb (Android Platform Tools)",
+                    "Необязательный инструмент отладки и установки APK на устройство.",
+                    if brew_ok { vec![simple_command("brew", &["install", "android-platform-tools"])] } else { Vec::new() },
+                    brew_ok,
+                    brew_reason.clone(),
+                ));
+            }
+
+            if need_rust {
+                let curl_available = command_exists("curl", &["--version"]);
+                rust_step_available = curl_available;
+                steps.push(make_step(
+                    "rust",
+                    "Rust (rustup, cargo, rustc)",
+                    "Устанавливает стабильный Rust и Cargo в ~/.cargo. После установки Tauri Studio добавит ~/.cargo/bin в PATH текущего процесса.",
+                    if curl_available {
+                        vec![StepCommand {
+                            program: "sh".into(),
+                            args: vec![
+                                "-c".into(),
+                                "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path".into(),
+                            ],
+                        }]
+                    } else {
+                        Vec::new()
+                    },
+                    curl_available,
+                    if curl_available { None } else { Some("Не найден curl — установите его вручную и повторите умную установку.".into()) },
+                ));
+            }
+
+            if need_tauri_cli {
+                let cargo_available = !need_rust || rust_step_available;
+                steps.push(make_step(
+                    "tauri-cli",
+                    "Tauri CLI 2",
+                    "Команда `cargo tauri` для сборки APP/DMG/PKG. Ставится из crates.io через Cargo.",
+                    if cargo_available { vec![simple_command("cargo", &["install", "tauri-cli", "--version", "^2", "--locked"])] } else { Vec::new() },
+                    cargo_available,
+                    if cargo_available { None } else { Some("Сначала нужен Rust/Cargo.".into()) },
+                ));
+            }
+
+            if missing_any(&missing, &["Xcode Command Line Tools", "Xcode", "codesign"]) {
+                steps.push(make_step(
+                    "xcode",
+                    "Xcode и Command Line Tools",
+                    "Xcode и macOS SDK нельзя установить без диалога Apple: выполните `xcode-select --install` и установите Xcode из App Store (для iOS — полную версию Xcode с iOS SDK).",
+                    Vec::new(),
+                    false,
+                    Some("Требуется ручная установка через Apple: xcode-select --install / App Store.".into()),
+                ));
+            }
+        }
+        _ => {}
+    }
+
+    if target == "android" {
+        let sdk_missing = missing_any(&missing, &["Android SDK", "Android NDK"]);
+        if sdk_missing {
+            steps.push(make_step(
+                "android-sdk",
+                "Android SDK и NDK",
+                "Установите Android Studio, затем через SDK Manager — Android SDK Platform, Build-Tools и NDK. Задайте переменные ANDROID_HOME (или ANDROID_SDK_ROOT) и NDK_HOME. Автоматическая установка SDK требует принятия лицензий Google и не выполняется без вашего участия.",
+                Vec::new(),
+                false,
+                Some("Android SDK/NDK и переменные путей устанавливаются вручную через Android Studio / sdkmanager.".into()),
+            ));
+        }
+    }
+
+    if target == "ios" && missing_any(&missing, &["iOS SDK", "Xcode", "macOS host"]) {
+        if host != "macos" {
+            steps.push(make_step(
+                "ios-host",
+                "Хост macOS для iOS",
+                "Сборка iOS возможна только на macOS с Xcode. На текущем хосте автоматическая установка невозможна — используйте Mac или macOS CI runner.",
+                Vec::new(),
+                false,
+                Some("iOS собирается только на macOS с Xcode.".into()),
+            ));
+        } else {
+            steps.push(make_step(
+                "ios-sdk",
+                "Xcode и iOS SDK",
+                "Установите полную версию Xcode из App Store и один раз запустите её, чтобы принять лицензию и скачать iOS SDK.",
+                Vec::new(),
+                false,
+                Some("Xcode и iOS SDK устанавливаются вручную из App Store.".into()),
+            ));
+        }
+    }
+
+    if missing_any(&missing, &["Совпадение host/target"]) {
+        steps.push(make_step(
+            "host-mismatch",
+            "Подходящий хост для целевой ОС",
+            &format!(
+                "Текущая ОС — {}, а цель сборки — {}. Desktop-пакеты собираются только на целевой ОС (Windows на Windows, macOS на macOS, Linux на Linux); автоматически перенести окружение нельзя — используйте соответствующую машину или CI runner.",
+                host,
+                target
+            ),
+            Vec::new(),
+            false,
+            Some("Хост не совпадает с целевой ОС — выберите подходящую машину или CI runner.".into()),
+        ));
+    }
+
+    steps
+}
+
+fn append_cargo_to_path() {
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
+    let Some(home) = home else { return };
+    let cargo_bin = PathBuf::from(home).join(".cargo").join("bin");
+    if !cargo_bin.is_dir() {
+        return;
+    }
+    let current = std::env::var("PATH").unwrap_or_default();
+    let bin = cargo_bin.display().to_string();
+    let already = std::env::split_paths(&current).any(|path| path == cargo_bin);
+    if !already {
+        let separator = if cfg!(target_os = "windows") { ";" } else { ":" };
+        let updated = format!("{bin}{separator}{current}");
+        std::env::set_var("PATH", updated);
+    }
+}
+
+fn plan_for(target: &str) -> Result<(InstallPlan, Vec<PlannedStep>), String> {
+    if !valid_build_target(target) {
+        return Err(format!("Неизвестная цель сборки «{target}»."));
+    }
+    let report = inspect_environment(target);
+    let missing = missing_check_names(&report);
+    let steps = build_install_steps(target, &report);
+    let exposed: Vec<InstallStep> = steps
+        .iter()
+        .map(|step| InstallStep {
+            id: step.id.clone(),
+            title: step.title.clone(),
+            description: step.description.clone(),
+            command: if step.commands.is_empty() {
+                "вручную".into()
+            } else {
+                display_commands(&step.commands)
+            },
+            available: step.available,
+            reason: step.reason.clone(),
+        })
+        .collect();
+    let note = if missing.is_empty() {
+        "Все проверяемые зависимости уже установлены — устанавливать нечего.".to_string()
+    } else if steps.is_empty() {
+        "Для этой цели нет автоматически устанавливаемых зависимостей; следуйте подсказкам проверки окружения.".to_string()
+    } else {
+        "Умная установка выполняет реальные системные команды только для отсутствующих инструментов. Для действий с правами администратора может понадобиться подтверждение polkit/UAC; пароль внутри Tauri Studio не запрашивается и не сохраняется.".to_string()
+    };
+    Ok((
+        InstallPlan {
+            target: target.into(),
+            host: host_name().into(),
+            missing,
+            steps: exposed,
+            note,
+        },
+        steps,
+    ))
+}
+
+#[tauri::command]
+async fn plan_environment_install(target: String) -> Result<InstallPlan, String> {
+    tauri::async_runtime::spawn_blocking(move || plan_for(&target).map(|(plan, _)| plan))
+        .await
+        .map_err(|e| format!("Не удалось построить план установки: {e}"))?
+}
+
+fn install_dependencies(target: &str) -> Result<InstallResult, String> {
+    let (_, steps) = plan_for(target)?;
+    let mut log = format!(
+        "Tauri Studio {} · умная установка зависимостей\nЦель: {} · хост: {}\n",
+        env!("CARGO_PKG_VERSION"),
+        target,
+        host_name()
+    );
+    let mut executed: Vec<String> = Vec::new();
+    let mut failed: Vec<String> = Vec::new();
+    let mut notes: Vec<String> = Vec::new();
+    let workdir = std::env::temp_dir();
+
+    let runnable: Vec<&PlannedStep> = steps.iter().filter(|step| step.available && !step.commands.is_empty()).collect();
+    if runnable.is_empty() {
+        log.push_str("\nАвтоматически устанавливаемых отсутствующих зависимостей нет.\n");
+        for step in &steps {
+            if let Some(reason) = &step.reason {
+                log.push_str(&format!("• {}: {}\n", step.title, reason));
+            }
+        }
+    }
+
+    for step in steps.iter().filter(|step| step.available && !step.commands.is_empty()) {
+        append_cargo_to_path();
+        log.push_str(&format!("\n=== {} ===\n{}\n", step.title, step.description));
+        let mut step_failed = false;
+        for command in &step.commands {
+            let args: Vec<&str> = command.args.iter().map(String::as_str).collect();
+            match run_logged(&command.program, &args, &workdir, &mut log, None) {
+                Ok(0) => {}
+                Ok(code) => {
+                    log.push_str(&format!("\nОШИБКА: команда завершилась с кодом {code}.\n"));
+                    step_failed = true;
+                    break;
+                }
+                Err(error) => {
+                    log.push_str(&format!("\nОШИБКА: {error}\n"));
+                    step_failed = true;
+                    break;
+                }
+            }
+        }
+        if step_failed {
+            failed.push(step.title.clone());
+        } else {
+            executed.push(step.title.clone());
+            append_cargo_to_path();
+        }
+    }
+
+    // For steps that always require manual work (Xcode, Android SDK, host mismatch)
+    // keep their reasons visible in the result as notes.
+    for step in &steps {
+        if !step.available {
+            if let Some(reason) = &step.reason {
+                notes.push(format!("{}: {}", step.title, reason));
+            }
+        }
+    }
+    if steps.iter().any(|step| matches!(step.id.as_str(), "node" | "rust") && executed.iter().any(|title| title == &step.title)) {
+        notes.push("Новые инструменты могут не попасть в PATH уже открытых терминалов и других приложений — перезапустите их при необходимости.".into());
+    }
+    notes.push("Повторная проверка окружения выполнена ниже; если инструмент всё ещё не найден, перезапустите Tauri Studio или терминал.".into());
+
+    append_cargo_to_path();
+    let remaining = inspect_environment(target);
+    let success = failed.is_empty();
+    let passed = remaining.checks.iter().filter(|check| check.available).count();
+    log.push_str(&format!(
+        "\n=== Итог ===\nВыполнено шагов: {} · с ошибками: {} · проверок пройдено: {}/{}\n",
+        executed.len(),
+        failed.len(),
+        passed,
+        remaining.checks.len()
+    ));
+    if !failed.is_empty() {
+        log.push_str(&format!("Не удалось выполнить: {}\n", failed.join(", ")));
+    }
+    if !remaining.checks.iter().all(|check| check.available) {
+        let left = missing_check_names(&remaining);
+        if !left.is_empty() {
+            log.push_str(&format!("Осталось установить вручную: {}\n", left.join(", ")));
+        }
+    }
+
+    Ok(InstallResult {
+        success,
+        log,
+        executed,
+        failed,
+        remaining,
+        notes,
+    })
+}
+
+#[tauri::command]
+async fn install_environment_dependencies(target: String) -> Result<InstallResult, String> {
+    tauri::async_runtime::spawn_blocking(move || install_dependencies(&target))
+        .await
+        .map_err(|e| format!("Умная установка завершилась аварийно: {e}"))?
 }
 
 /* -------------------------------------------------------------------------- */
@@ -1335,6 +2212,8 @@ fn main() {
             write_text_file,
             project_sha256,
             inspect_build_environment,
+            plan_environment_install,
+            install_environment_dependencies,
             verify_signing_setup,
             ensure_permanent_android_key,
             load_permanent_android_key,

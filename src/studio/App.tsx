@@ -11,6 +11,7 @@ import {
   FileJson,
   FolderOpen,
   FolderPlus,
+  GraduationCap,
   Hammer,
   Info,
   Keyboard,
@@ -62,6 +63,7 @@ import BuildManager from './components/BuildManager';
 import ExtensionsManager from './components/ExtensionsManager';
 import ProjectCenter from './components/ProjectCenter';
 import ShortcutsModal from './components/ShortcutsModal';
+import BeginnerGuide from './components/BeginnerGuide';
 import SigningManager from './components/SigningManager';
 import SettingsModal from './components/SettingsModal';
 import UpdateModal from './components/UpdateModal';
@@ -71,6 +73,7 @@ import { Modal } from './components/ui';
 import { applySettingsToDocument } from './settings';
 import { useUpdater } from './useUpdater';
 import { APP_LICENSE, APP_LICENSE_NAME, APP_LICENSE_URL, APP_RELEASES_URL, APP_REPO_URL } from './meta';
+import { shouldShowWelcomeGuide } from './guide';
 
 type MenuId = 'file' | 'edit' | 'view' | 'project' | 'build' | 'help';
 
@@ -226,8 +229,13 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (useStudio.getState().recoveredFromAutosave) {
-      useStudio.getState().log('info', 'Проект восстановлен из локального автосохранения. Сохраните его в файл, чтобы не потерять при очистке данных браузера или приложения.');
+    const store = useStudio.getState();
+    if (store.recoveredFromAutosave) {
+      store.log('info', 'Проект восстановлен из локального автосохранения. Сохраните его в файл, чтобы не потерять при очистке данных браузера или приложения.');
+    }
+    const hasRecoveredWork = store.recoveredFromAutosave || store.preferences.recentProjects.length > 0;
+    if (shouldShowWelcomeGuide(hasRecoveredWork)) {
+      store.setUI({ guideOpen: true });
     }
   }, []);
 
@@ -571,6 +579,8 @@ export default function App() {
       id: 'help',
       label: 'Справка',
       items: [
+        { label: 'Обучение для новичков…', icon: <GraduationCap size={14} />, onSelect: () => setUI({ guideOpen: true }) },
+        { separator: true },
         { label: 'Горячие клавиши', icon: <Keyboard size={14} />, onSelect: () => setUI({ shortcutsOpen: true }) },
         { label: 'Универсальный поиск', shortcut: `${MOD}+K`, icon: <Search size={14} />, onSelect: () => setUI({ globalSearchOpen: true }) },
         { label: 'Проблемы проекта', icon: <Bug size={14} />, onSelect: () => goToProblems('problems') },
@@ -863,6 +873,10 @@ export default function App() {
           <span className="status-divider" />
           <span className="status-item">Tauri Studio {project.version}</span>
           <span className="status-divider" />
+          <button type="button" className="status-btn" onClick={() => setUI({ guideOpen: true })} title="Обучение для новичков: восемь шагов от идеи до приложения">
+            <GraduationCap size={13} /> Обучение
+          </button>
+          <span className="status-divider" />
           <button type="button" className="status-btn" onClick={() => setUI({ shortcutsOpen: true })} title="Горячие клавиши">
             <Keyboard size={13} /> {MOD}+K поиск
           </button>
@@ -875,6 +889,7 @@ export default function App() {
       {ui.buildOpen ? <BuildManager /> : null}
       {ui.signingOpen ? <SigningManager /> : null}
       {ui.shortcutsOpen ? <ShortcutsModal /> : null}
+      {ui.guideOpen ? <BeginnerGuide /> : null}
       {ui.settingsOpen ? <SettingsModal /> : null}
       {tabMenu ? <ContextMenu request={tabMenu} onClose={() => setTabMenu(null)} /> : null}
       {updateOpen ? (

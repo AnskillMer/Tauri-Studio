@@ -2179,3 +2179,373 @@
     gap: 2px;
   }
 }
+
+/* ==========================================================================
+   Умная установка окружения
+   ========================================================================== */
+.smart-install {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 12px;
+  border: 1px solid var(--border-2);
+  border-radius: 10px;
+  background: var(--panel-2);
+}
+
+.smart-install-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.smart-install-head > div {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+
+.smart-install-head strong {
+  font-size: 12.5px;
+  color: var(--text);
+}
+
+.smart-install-head small {
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-3);
+}
+
+.smart-install-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.smart-install-steps > li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 9px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+}
+
+.smart-install-steps > li > svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+.smart-install-steps > li.is-auto > svg {
+  color: var(--ok);
+}
+
+.smart-install-steps > li.is-manual > svg {
+  color: var(--warning, #f0b429);
+}
+
+.smart-install-steps > li > span {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+
+.smart-install-steps strong {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text);
+}
+
+.smart-install-steps small {
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-3);
+}
+
+.smart-install-steps code {
+  display: block;
+  padding: 5px 7px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel-3, var(--panel-2));
+  color: var(--text-2);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 10.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.smart-install-steps em {
+  font-style: normal;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-3);
+}
+
+/* Пометка автоподключённых библиотек в палитре */
+.palette-auto {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--accent-border);
+  border-radius: 9px;
+  background: var(--accent-soft);
+  color: var(--text-2);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.palette-auto > svg {
+  flex: none;
+  margin-top: 1px;
+  color: var(--accent-2);
+}
+
+.palette-auto strong {
+  color: var(--text);
+}
+
+/* Пометка автозависимостей в маркетплейсе */
+.extension-auto {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 6px 0 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--ok);
+}
+
+.extension-auto > svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+/* ==========================================================================
+   Обучение для новичков
+   ========================================================================== */
+.guide-layout {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.guide-progress-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 13px;
+  border: 1px solid var(--border-2);
+  border-radius: 11px;
+  background: var(--panel-2);
+}
+
+.guide-progress-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.guide-progress-head > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.guide-progress-head strong {
+  font-size: 12.5px;
+  color: var(--text);
+}
+
+.guide-progress-head small {
+  font-size: 11px;
+  color: var(--text-3);
+}
+
+.guide-progress-bar {
+  height: 7px;
+  border-radius: 999px;
+  background: var(--panel-3, rgba(255, 255, 255, 0.08));
+  overflow: hidden;
+}
+
+.guide-progress-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--accent), var(--accent-2));
+  transition: width 0.25s ease;
+}
+
+.guide-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.guide-step {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 10px;
+  padding: 11px 12px;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  background: var(--panel);
+}
+
+.guide-step.is-done {
+  border-color: var(--ok-border);
+  background: var(--ok-soft);
+}
+
+.guide-step.is-optional {
+  border-style: dashed;
+}
+
+.guide-step-marker {
+  display: flex;
+  color: var(--text-4);
+  margin-top: 1px;
+}
+
+.guide-step.is-done .guide-step-marker {
+  color: var(--ok);
+}
+
+.guide-step-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.guide-step-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.guide-step-title strong {
+  font-size: 12.5px;
+  color: var(--text);
+}
+
+.guide-step-body p {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text-2);
+}
+
+.guide-step-tip {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-3);
+}
+
+.guide-step-tip > svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--accent-2);
+}
+
+.guide-step-action {
+  white-space: nowrap;
+}
+
+.guide-glossary {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel-2);
+  overflow: hidden;
+}
+
+.guide-glossary-toggle {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.guide-glossary-toggle:hover {
+  background: var(--accent-soft);
+}
+
+.guide-glossary-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 0 12px 12px;
+}
+
+.guide-glossary-grid > div {
+  padding: 8px 9px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+}
+
+.guide-glossary-grid dt {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text);
+  margin-bottom: 3px;
+}
+
+.guide-glossary-grid dd {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-3);
+}
+
+@media (max-width: 760px) {
+  .guide-step {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .guide-step-action {
+    grid-column: 2;
+    justify-self: start;
+    white-space: normal;
+  }
+
+  .guide-glossary-grid {
+    grid-template-columns: 1fr;
+  }
+}

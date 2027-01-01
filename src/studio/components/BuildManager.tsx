@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Download,
   FileArchive,
   FolderOpen,
   Hammer,
@@ -43,6 +44,32 @@ interface EnvReport {
   host: string;
   checks: EnvCheck[];
   guidance: string[];
+}
+
+interface InstallStep {
+  id: string;
+  title: string;
+  description: string;
+  command: string;
+  available: boolean;
+  reason?: string | null;
+}
+
+interface InstallPlan {
+  target: string;
+  host: string;
+  missing: string[];
+  steps: InstallStep[];
+  note: string;
+}
+
+interface InstallResult {
+  success: boolean;
+  log: string;
+  executed: string[];
+  failed: string[];
+  remaining: EnvReport;
+  notes: string[];
 }
 
 interface BuildArtifact {
@@ -248,6 +275,10 @@ export default function BuildManager() {
   const [clean, setClean] = useState(appSettings.buildCleanByDefault);
   const [env, setEnv] = useState<EnvReport | null>(null);
   const [checkingEnv, setCheckingEnv] = useState(false);
+  const [installPlan, setInstallPlan] = useState<InstallPlan | null>(null);
+  const [planningInstall, setPlanningInstall] = useState(false);
+  const [installingEnv, setInstallingEnv] = useState(false);
+  const [installMessage, setInstallMessage] = useState<{ tone: 'ok' | 'bad' | 'info'; text: string } | null>(null);
   const [building, setBuilding] = useState(false);
   const [result, setResult] = useState<BuildResult | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -297,6 +328,8 @@ export default function BuildManager() {
     setLogText('');
     setDigest(null);
     setSelectedHistoryId(null);
+    setInstallPlan(null);
+    setInstallMessage(null);
   }
 
   async function checkEnvironment() {
@@ -332,6 +365,85 @@ export default function BuildManager() {
       log('error', `Ошибка проверки окружения: ${detail}`);
     } finally {
       setCheckingEnv(false);
+    }
+  }
+
+  async function loadInstallPlan() {
+    if (planningInstall || installingEnv || checkingEnv || building) return;
+    setError(null);
+    setInstallMessage(null);
+    if (!isTauri()) {
+      const message = 'Умная установка недоступна в браузере: у браузерной версии нет доступа к установке системных инструментов. Откройте desktop-приложение Tauri Studio.';
+      setError(message);
+      setInstallPlan(null);
+      setLogText(message);
+      log('warn', message);
+      return;
+    }
+    setPlanningInstall(true);
+    setLogText(`Построение плана умной установки для цели ${TARGET_LABELS[target]}…`);
+    try {
+      const plan = await invoke<InstallPlan>('plan_environment_install', { target });
+      setInstallPlan(plan);
+      const autoSteps = plan.steps.filter((step) => step.available);
+      const planText = [
+        `Цель: ${TARGET_LABELS[target]} · хост: ${hostLabel(plan.host)}.`,
+        plan.note,
+        plan.missing.length ? `Отсутствует: ${plan.missing.join(', ')}.` : '',
+        '',
+        ...plan.steps.map((step) => `${step.available ? '▶' : '✋'} ${step.title}${step.available ? '' : ' (вручную)'}\n   ${step.available ? step.command : step.description}${step.reason ? `\n   ${step.reason}` : ''}`),
+      ].filter((line, index, list) => line !== '' || index === 0 || list[index - 1] !== '').join('\n');
+      setLogText(planText);
+      log('info', `Умная установка (${TARGET_LABELS[target]}): шагов ${plan.steps.length}, автоматически выполнимых ${autoSteps.length}${plan.missing.length ? `, отсутствует: ${plan.missing.join(', ')}` : ', всё установлено'}.`);
+    } catch (cause) {
+      const detail = cause instanceof Error ? cause.message : String(cause);
+      setError(`Не удалось построить план умной установки: ${detail}`);
+      setLogText(`Ошибка планирования умной установки: ${detail}`);
+      log('error', `Ошибка планирования умной установки: ${detail}`);
+    } finally {
+      setPlanningInstall(false);
+    }
+  }
+
+  async function installEnvironment() {
+    if (planningInstall || installingEnv || checkingEnv || building) return;
+    setError(null);
+    if (!isTauri()) {
+      setError('Умная установка недоступна в браузере: системные команды можно выполнять только в desktop-приложении Tauri Studio.');
+      return;
+    }
+    const autoSteps = installPlan ? installPlan.steps.filter((step) => step.available).length : 0;
+    setInstallingEnv(true);
+    try {
+      const confirmed = await confirmDialog(
+        `Tauri Studio выполнит реальные команды установки отсутствующих зависимостей для цели ${TARGET_LABELS[target]}${autoSteps ? ` (шагов: ${autoSteps})` : ''}. Может потребоваться подтверждение прав администратора (polkit/UAC); установка скачивает пакеты из сети. Продолжить?`,
+        { title: 'Умная установка зависимостей', okLabel: 'Установить', cancelLabel: 'Отмена' },
+      );
+      if (!confirmed) return;
+      setInstallMessage({ tone: 'info', text: 'Установка выполняется…' });
+      setLogText(`Умная установка окружения для цели ${TARGET_LABELS[target]}…`);
+      const result = await invoke<InstallResult>('install_environment_dependencies', { target });
+      setEnv(result.remaining);
+      setLogText(result.log);
+      setInstallPlan(null);
+      const remainingMissing = result.remaining.checks.filter((check) => !check.available).map((check) => check.name);
+      const summary = result.success
+        ? remainingMissing.length
+          ? `Установка завершена. Осталось вручную: ${remainingMissing.join(', ')}.`
+          : 'Все проверяемые зависимости установлены.'
+        : `Не удалось установить: ${result.failed.join(', ')}. Подробности в журнале.`;
+      setInstallMessage({
+        tone: result.success ? (remainingMissing.length ? 'info' : 'ok') : 'bad',
+        text: `${summary}${result.notes.length ? ` ${result.notes.join(' ')}` : ''}`,
+      });
+      log(result.success ? (remainingMissing.length ? 'info' : 'success') : 'error', `Умная установка (${TARGET_LABELS[target]}): ${summary}`);
+    } catch (cause) {
+      const detail = cause instanceof Error ? cause.message : String(cause);
+      setError(`Умная установка не выполнена: ${detail}`);
+      setLogText((text) => `${text}\nОшибка умной установки: ${detail}\n`);
+      log('error', `Ошибка умной установки: ${detail}`);
+    } finally {
+      setInstallingEnv(false);
     }
   }
 
@@ -644,8 +756,11 @@ export default function BuildManager() {
           <section className="build-section">
             <h4>4 · Проверка окружения</h4>
             <div className="build-actions">
-              <button type="button" className="btn btn-ghost" onClick={checkEnvironment} disabled={checkingEnv || building}>
+              <button type="button" className="btn btn-ghost" onClick={checkEnvironment} disabled={checkingEnv || planningInstall || installingEnv || building}>
                 {checkingEnv ? <Loader2 size={14} className="spin" /> : <RefreshCw size={14} />} {checkingEnv ? 'Проверяю…' : 'Проверить окружение'}
+              </button>
+              <button type="button" className="btn btn-primary" onClick={() => void loadInstallPlan()} disabled={checkingEnv || planningInstall || installingEnv || building}>
+                {planningInstall ? <Loader2 size={14} className="spin" /> : <Download size={14} />} {planningInstall ? 'Планирую…' : 'Умная установка'}
               </button>
               <button type="button" className="btn btn-ghost" onClick={checkProject} disabled={building}>
                 <ShieldCheck size={14} /> Проверить проект
@@ -655,6 +770,52 @@ export default function BuildManager() {
               </button>
             </div>
             {digest ? <code className="build-digest">{digest}</code> : null}
+            {installMessage ? (
+              <div className={`build-banner ${installMessage.tone === 'ok' ? 'is-ok' : installMessage.tone === 'bad' ? 'is-bad' : ''}`} role="status">
+                {installMessage.tone === 'ok' ? <CheckCircle2 size={16} /> : installMessage.tone === 'bad' ? <XCircle size={16} /> : <Info size={16} />}
+                <span>{installMessage.text}</span>
+              </div>
+            ) : null}
+            {installPlan ? (
+              <div className="smart-install">
+                <div className="smart-install-head">
+                  <div>
+                    <strong>План умной установки · {TARGET_LABELS[target]}</strong>
+                    <small>{installPlan.note}</small>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={() => void installEnvironment()}
+                    disabled={installingEnv || building || installPlan.steps.every((step) => !step.available)}
+                  >
+                    {installingEnv ? <Loader2 size={13} className="spin" /> : <Download size={13} />}
+                    {installingEnv ? 'Устанавливаю…' : `Установить недостающее (${installPlan.steps.filter((step) => step.available).length})`}
+                  </button>
+                </div>
+                {installPlan.steps.length === 0 ? (
+                  <p className="side-hint">{installPlan.missing.length ? `Без автоматической установки: ${installPlan.missing.join(', ')}.` : 'Все проверяемые зависимости уже установлены — устанавливать нечего.'}</p>
+                ) : (
+                  <ul className="smart-install-steps">
+                    {installPlan.steps.map((step) => (
+                      <li key={step.id} className={step.available ? 'is-auto' : 'is-manual'}>
+                        {step.available ? <CheckCircle2 size={15} /> : <AlertTriangle size={15} />}
+                        <span>
+                          <strong>
+                            {step.title}{' '}
+                            {step.available ? <Badge tone="success">автоматически</Badge> : <Badge tone="warning">вручную</Badge>}
+                          </strong>
+                          <small>{step.description}</small>
+                          {step.available ? <code>{step.command}</code> : null}
+                          {step.reason ? <em>{step.reason}</em> : null}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <button type="button" className="btn btn-ghost btn-xs" onClick={() => { setInstallPlan(null); setInstallMessage(null); }} disabled={installingEnv}>Скрыть план</button>
+              </div>
+            ) : null}
             {env ? (
               <div className="build-checks">
                 <div className="build-host">

@@ -461,6 +461,7 @@ function ComponentsTab() {
     return [...map.entries()].sort(([a], [b]) => order.indexOf(a) - order.indexOf(b));
   }, [filtered, categories]);
 
+  const libraryComponents = palette.filter((definition) => Boolean(definition.extensionId));
   const favoriteDefs = palette.filter((definition) => favorites.includes(definition.kind));
   const recentDefs = recent.map((kind) => palette.find((definition) => definition.kind === kind)).filter((definition): definition is ComponentDefinition => Boolean(definition) && !favorites.includes(definition!.kind)).slice(0, 8);
 
@@ -483,6 +484,12 @@ function ComponentsTab() {
           <button key={item} type="button" className={`chip ${category === item ? 'is-active' : ''}`} onClick={() => setCategory(item)}>{item}</button>
         ))}
       </div>
+      {libraryComponents.length ? (
+        <div className="palette-auto" role="note">
+          <Sparkles size={13} />
+          <span><strong>Библиотеки подключены автоматически:</strong> {libraryComponents.length} комп. из {project.extensions.length} расш. Ищите категорию «Расширения».</span>
+        </div>
+      ) : null}
 
       {!normalized && category === 'all' && favoriteDefs.length ? (
         <section className="palette-group">

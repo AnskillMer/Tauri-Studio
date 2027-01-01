@@ -78,7 +78,7 @@ export default function ProjectCenter() {
     const name = options.name.trim() || 'Новое приложение';
     if (!(await confirmDiscard('Создать новый проект'))) return;
     const next = newProjectInStore(name, options.target, starter);
-    replaceProject(next, { markSaved: false });
+    replaceProject(next, { markSaved: false, autoConnectCatalog: true });
     setNotice({ tone: 'ok', text: `Создан проект «${next.name}» (${options.target === 'mobile' ? 'Mobile' : 'Desktop'}, ${starter ? 'со стартовым контентом' : 'пустой'}). Не забудьте сохранить его в файл.` });
     log('success', `Создан новый проект «${next.name}» (${options.target === 'mobile' ? 'Mobile' : 'Desktop'}).`);
   }
@@ -146,7 +146,7 @@ export default function ProjectCenter() {
     try {
       const next = newProjectInStore(name, options.target, starter);
       const created = await createProjectFolderProject(next, folder);
-      replaceProject(next, { fileName: created.fileName, handleKey: created.filePath, markSaved: true });
+      replaceProject(next, { fileName: created.fileName, handleKey: created.filePath, markSaved: true, autoConnectCatalog: true });
       addRecentProject({ name: next.name, fileName: created.fileName, savedAt: new Date().toISOString(), path: created.filePath });
       setNotice({ tone: 'ok', text: `Создана папка проекта «${created.folderPath}» с файлом ${created.fileName} (${options.target === 'mobile' ? 'Mobile' : 'Desktop'}, ${starter ? 'со стартовым контентом' : 'пустой'}).` });
       log('success', `Создана папка проекта «${created.folderPath}» (${created.fileName}).`);

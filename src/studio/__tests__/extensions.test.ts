@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   BUNDLED_EXTENSION_CATALOG,
+  autoConnectExtensions,
   compareSemver,
   extensionDependencyState,
+  extensionInstallReadiness,
   installExtensionPackage,
+  installExtensionWithDependencies,
   validateExtensionManifest,
   type ExtensionPackage,
 } from '../extensions';
@@ -109,5 +112,72 @@ describe('расширения и маркетплейс', () => {
     expect(depResult.ok).toBe(false);
     if (!depResult.ok) expect(depResult.error).toMatch(/missing\.pack/);
     expect(extensionDependencyState(withDependency.package, []).ready).toBe(false);
+  });
+});
+
+
+describe('автоматическое подключение библиотек и зависимостей', () => {
+  const gradient = BUNDLED_EXTENSION_CATALOG.find((pkg) => pkg.id === 'studio.ui.gradient-kit')!;
+  const social = BUNDLED_EXTENSION_CATALOG.find((pkg) => pkg.id === 'studio.ui.social-proof')!;
+
+  it('устанавливает зависимость из каталога раньше самого пакета', async () => {
+    const result = await installExtensionWithDependencies(social, []);
+    if (!result.ok) throw new Error(result.error);
+    expect(result.extension.id).toBe('studio.ui.social-proof');
+    expect(result.added.map((item) => item.id)).toEqual(['studio.ui.gradient-kit', 'studio.ui.social-proof']);
+    expect(result.extensions.map((item) => item.id).sort()).toEqual(['studio.ui.gradient-kit', 'studio.ui.social-proof']);
+    expect(result.extension.checksum).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it('помечает зависимость из каталога как авторазрешимую, а неизвестную — нет', () => {
+    const ready = extensionInstallReadiness(social, []);
+    expect(ready.ready).toBe(true);
+    expect(ready.autoResolved).toEqual(['studio.ui.gradient-kit']);
+
+    const unknown: ExtensionPackage = { ...social, id: 'test.unknown-dep', dependencies: ['missing.pack'] };
+    const blocked = extensionInstallReadiness(unknown, []);
+    expect(blocked.ready).toBe(false);
+    expect(blocked.reason).toMatch(/missing\.pack/);
+
+    return expect(installExtensionWithDependencies(unknown, [])).resolves.toMatchObject({ ok: false });
+  });
+
+  it('подключает библиотеки каталога только по явному запросу и не перезаписывает установленные', async () => {
+    const fresh = await autoConnectExtensions([], { includeCatalog: true });
+    expect(fresh.added.map((item) => item.id)).toEqual(['studio.ui.gradient-kit', 'studio.ui.social-proof']);
+    expect(fresh.errors).toEqual([]);
+
+    const again = await autoConnectExtensions(fresh.installed, { includeCatalog: true });
+    expect(again.added).toEqual([]);
+    expect(again.installed).toHaveLength(fresh.installed.length);
+
+    const partial = await autoConnectExtensions([], { includeCatalog: false });
+    expect(partial.added).toEqual([]);
+  });
+
+  it('восстанавливает из каталога компонент, на который ссылается проект', async () => {
+    const restored = await autoConnectExtensions([], {
+      includeCatalog: false,
+      referencedExtensionIds: ['studio.ui.social-proof'],
+    });
+    expect(restored.added.map((item) => item.id)).toEqual(['studio.ui.gradient-kit', 'studio.ui.social-proof']);
+    expect(restored.errors).toEqual([]);
+
+    const unknown = await autoConnectExtensions([], {
+      includeCatalog: false,
+      referencedExtensionIds: ['external.missing'],
+    });
+    expect(unknown.added).toEqual([]);
+    expect(unknown.errors[0]).toMatch(/external\.missing/);
+  });
+
+  it('добавляет отсутствующую зависимость к уже установленному пакету из каталога', async () => {
+    const socialOnly = await installExtensionPackage(social, [], { checkDependencies: false });
+    if (!socialOnly.ok) throw new Error(socialOnly.error);
+    expect(socialOnly.ok).toBe(true);
+    const fixed = await autoConnectExtensions([socialOnly.extension], { includeCatalog: false });
+    expect(fixed.added.map((item) => item.id)).toEqual(['studio.ui.gradient-kit']);
+    expect(fixed.installed.map((item) => item.id).sort()).toEqual(['studio.ui.gradient-kit', 'studio.ui.social-proof']);
+    expect(gradient.id).toBe('studio.ui.gradient-kit');
   });
 });

@@ -33,6 +33,7 @@ import {
   type ScreenType,
 } from './model';
 import { createNodeForKind, getComponentDef } from './registry';
+import { autoConnectExtensions } from './extensions';
 import {
   clearAutosave,
   loadAutosave,
@@ -103,6 +104,7 @@ export interface UIState {
   globalSearchOpen: boolean;
   shortcutsOpen: boolean;
   settingsOpen: boolean;
+  guideOpen: boolean;
   logicRuleId: string | null;
   previewDevice: DeviceTarget;
   inspectorFilter: string;
@@ -131,7 +133,7 @@ export interface StudioState {
 
   // history / document
   mutate: (recipe: (draft: Project) => void, options?: { history?: boolean; touch?: boolean }) => void;
-  replaceProject: (project: Project, options?: { fileName?: string; handleKey?: string | null; markSaved?: boolean }) => void;
+  replaceProject: (project: Project, options?: { fileName?: string; handleKey?: string | null; markSaved?: boolean; autoConnectCatalog?: boolean }) => void;
   markSaved: (info: { fileName?: string; handleKey?: string | null; at?: string; method?: string }) => void;
   beginInteraction: () => void;
   undo: () => void;
@@ -192,6 +194,7 @@ export interface StudioState {
   // extensions and preferences
   installExtension: (extension: InstalledExtension) => void;
   uninstallExtension: (id: string) => void;
+  autoConnectLibraries: (options?: { includeCatalog?: boolean }) => Promise<void>;
   setTheme: (theme: 'dark' | 'light') => void;
   setPreferences: (patch: Partial<WorkspacePreferences>) => void;
   setAppSetting: <K extends SettingKey>(key: K, value: AppSettings[K]) => void;
@@ -236,6 +239,7 @@ const INITIAL_UI: UIState = {
   globalSearchOpen: false,
   shortcutsOpen: false,
   settingsOpen: false,
+  guideOpen: false,
   logicRuleId: null,
   previewDevice: initialProject.target,
   inspectorFilter: '',
@@ -356,6 +360,7 @@ export const useStudio = create<StudioState>((set, get) => ({
       ui: { ...get().ui, view: 'design', previewDevice: normalized.target, logicRuleId: null },
       recoveredFromAutosave: false,
     });
+    void get().autoConnectLibraries({ includeCatalog: options.autoConnectCatalog === true });
   },
 
   markSaved: ({ fileName, handleKey, at, method }) => {
@@ -1072,6 +1077,46 @@ export const useStudio = create<StudioState>((set, get) => ({
     state.log('info', 'Расширение удалено.');
   },
 
+  autoConnectLibraries: async (options = {}) => {
+    const state = get();
+    const referencedIds = new Set<string>();
+    for (const screen of state.project.screens) {
+      for (const node of screen.nodes) {
+        const id = node.extra?.extensionId;
+        if (typeof id === 'string' && id) referencedIds.add(id);
+      }
+    }
+    const validation = {
+      checkVersion: state.appSettings.extCheckVersion,
+      checkDependencies: state.appSettings.extCheckDependencies,
+      checkConflicts: state.appSettings.extCheckConflicts,
+      checkDangerousKeys: state.appSettings.extCheckDangerousKeys,
+      checkChecksum: state.appSettings.extCheckChecksum,
+      maxManifestKb: state.appSettings.extMaxManifestKb,
+      maxComponents: state.appSettings.extMaxComponents,
+    };
+    const result = await autoConnectExtensions(state.project.extensions, {
+      includeCatalog: options.includeCatalog === true,
+      referencedExtensionIds: [...referencedIds],
+      validation,
+    });
+    const current = get();
+    const existingIds = new Set(current.project.extensions.map((extension) => extension.id));
+    const toAdd = result.added.filter((extension) => !existingIds.has(extension.id));
+    if (toAdd.length) {
+      set({
+        project: {
+          ...current.project,
+          extensions: [...current.project.extensions, ...toAdd],
+        },
+      });
+      current.log('info', `Автоматически подключены библиотеки: ${toAdd.map((extension) => `${extension.name} ${extension.version}`).join(', ')}. Их компоненты доступны в палитре.`);
+    }
+    if (result.errors.length) {
+      current.log('warn', `Автоподключение библиотек: ${result.errors.join(' ')}`);
+    }
+  },
+
   setTheme: (theme) => {
     const next = { ...get().preferences, theme };
     savePreferences(next);
@@ -1130,6 +1175,12 @@ export const useStudio = create<StudioState>((set, get) => ({
     set({ autosavedAt: null, recoveredFromAutosave: false });
   },
 }));
+
+// Fresh workspace: automatically connect the bundled component libraries so a
+// beginner can use their components without visiting the marketplace first.
+void useStudio.getState().autoConnectLibraries({
+  includeCatalog: !bootEnvelope && initialProject.extensions.length === 0,
+}).catch(() => {});
 
 export const studioActions = () => useStudio.getState();
 

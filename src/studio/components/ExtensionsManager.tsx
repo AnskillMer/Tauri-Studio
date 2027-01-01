@@ -13,8 +13,8 @@ import {
 } from 'lucide-react';
 import {
   BUNDLED_EXTENSION_CATALOG,
-  extensionDependencyState,
-  installExtensionPackage,
+  extensionInstallReadiness,
+  installExtensionWithDependencies,
   validateExtensionManifest,
   type ExtensionPackage,
 } from '../extensions';
@@ -81,15 +81,19 @@ export default function ExtensionsManager() {
 
   async function install(pkg: ExtensionPackage) {
     setErrors((previous) => ({ ...previous, [pkg.id]: '' }));
-    const result = await installExtensionPackage(packageToInstalledShape(pkg), installed, validateOptions);
+    const result = await installExtensionWithDependencies(packageToInstalledShape(pkg), installed, validateOptions, catalog);
     if (!result.ok) {
       setErrors((previous) => ({ ...previous, [pkg.id]: result.error }));
       log('error', `Расширение «${pkg.name}» не установлено: ${result.error}`);
       return;
     }
     const existing = installed.some((extension) => extension.id === result.extension.id);
-    installExtension(result.extension);
-    log('info', `${existing ? 'Обновлено' : 'Установлено'} расширение «${pkg.name}» ${pkg.version}. ${result.extension.checksum ? `Контрольная сумма SHA-256: ${result.extension.checksum.slice(0, 16)}…` : 'Контрольная сумма не считалась (отключено в настройках).'}`);
+    for (const extension of result.added) installExtension(extension);
+    const autoDependencies = result.added.filter((extension) => extension.id !== pkg.id);
+    const dependencyNote = autoDependencies.length
+      ? ` Автоматически подключены зависимости: ${autoDependencies.map((extension) => `${extension.name} ${extension.version}`).join(', ')}.`
+      : '';
+    log('info', `${existing ? 'Обновлено' : 'Установлено'} расширение «${pkg.name}» ${pkg.version}.${dependencyNote} ${result.extension.checksum ? `Контрольная сумма SHA-256: ${result.extension.checksum.slice(0, 16)}…` : 'Контрольная сумма не считалась (отключено в настройках).'}`);
     if (upload?.package?.id === pkg.id) setUpload({ ...upload, installed: true, checksum: result.extension.checksum, installing: false });
   }
 
@@ -237,12 +241,15 @@ export default function ExtensionsManager() {
         <section className="extensions-section">
           <div className="extensions-head">
             <h4><Puzzle size={15} /> Каталог <span className="meta-count">{allPackages.length}</span></h4>
-            <small>Локальный каталог Tauri Studio 0.1.2: {catalog.length} проверенных пакета. Удалённого реестра в этой версии нет — новые расширения подключаются импортом манифеста.</small>
+            <small>Локальный каталог Tauri Studio 0.1.2: {catalog.length} проверенных пакета. Библиотеки каталога подключаются к новому проекту автоматически, а зависимости пакетов доустанавливаются сами. Удалённого реестра в этой версии нет — новые расширения подключаются импортом манифеста.</small>
           </div>
           <div className="extensions-list">
             {allPackages.map((pkg) => {
-              const rawState = extensionDependencyState(pkg, installed);
-              const state = (!validateOptions.checkDependencies && !validateOptions.checkVersion) ? { ready: true, missing: [] } : rawState;
+              const readiness = extensionInstallReadiness(pkg, installed, validateOptions, catalog);
+              const state = readiness.ready
+                ? { ready: true, missing: readiness.missing, reason: readiness.missing.length ? `Зависимости подключатся автоматически: ${readiness.missing.join(', ')}` : undefined }
+                : { ready: false, missing: readiness.missing, reason: readiness.reason };
+              const autoDependencies = readiness.autoResolved;
               const installedExt = installed.find((extension) => extension.id === pkg.id) ?? null;
               const isInstalled = Boolean(installedExt);
               const needsUpdate = isInstalled && installedExt!.version !== pkg.version;
@@ -260,7 +267,7 @@ export default function ExtensionsManager() {
                     </div>
                     <div className="extension-card-actions">
                       {!isInstalled ? (
-                        <button type="button" className="btn btn-primary btn-sm" onClick={() => void install(pkg)} disabled={!state.ready} title={state.ready ? 'Проверить и установить расширение' : state.reason}>
+                        <button type="button" className="btn btn-primary btn-sm" onClick={() => void install(pkg)} disabled={!state.ready} title={state.ready ? (autoDependencies.length ? `Установить; зависимости подключатся автоматически: ${autoDependencies.join(', ')}` : 'Проверить и установить расширение') : state.reason}>
                           <Download size={13} /> Установить
                         </button>
                       ) : (
@@ -287,6 +294,7 @@ export default function ExtensionsManager() {
                       </li>
                     ))}
                   </ul>
+                  {!isInstalled && autoDependencies.length ? <p className="extension-auto"><CheckCircle2 size={13} /> Зависимости подключатся автоматически: {autoDependencies.join(', ')}.</p> : null}
                   {!state.ready && !isInstalled ? <p className="extension-warn"><AlertTriangle size={13} /> {state.reason}</p> : null}
                   {isInstalled ? (
                     <p className="extension-checksum"><ShieldCheck size={13} /> Контрольная сумма установленного манифеста (SHA-256): <code>{installedExt!.checksum || 'не считалась (отключено в настройках)'}</code></p>
