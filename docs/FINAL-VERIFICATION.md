@@ -252,6 +252,17 @@
 
 Опубликованный релиз: <https://github.com/AnskillMer/Tauri-Studio/releases/tag/v0.2.1> (не черновик и не предрелиз). В нём 11 ассетов: `Tauri-Studio_0.2.1_amd64.AppImage` (86 018 552 байта), `Tauri-Studio_0.2.1_amd64.deb` (7 938 648 байт), `Tauri-Studio-0.2.1-1.x86_64.rpm` (7 946 582 байта), `Tauri-Studio_0.2.1_x64-setup.exe` (6 032 161 байт), `Tauri-Studio_0.2.1_x64_en-US.msi` (7 479 296 байт), их `.sig` (436–444 байта) и `latest.json` (14 247 байт). Проверено, что `https://github.com/AnskillMer/Tauri-Studio/releases/latest/download/latest.json` перенаправляет на `v0.2.1`, содержит версию `0.2.1`, 7 ключей платформ (`linux-x86_64`, `linux-x86_64-appimage`, `linux-x86_64-deb`, `linux-x86_64-rpm`, `windows-x86_64`, `windows-x86_64-nsis`, `windows-x86_64-msi`), непустые подписи, ссылки на файлы `0.2.1` и двуязычные заметки с упоминанием единого каталога, Lucide, 70 параметров и лицензии MPL-2.0.
 
+### Релиз 0.2.2: исправление ввода в поиске каталога
+
+Коммит: `45e705b`, тег `v0.2.2` (уточнение заметок — `ae0e4ca`).
+
+| Workflow | Run | Результат | Что подтверждено |
+| --- | --- | --- | --- |
+| CI (`ci.yml`, push `ae0e4ca`) | [53156457448](https://github.com/AnskillMer/Tauri-Studio/actions/runs/53156457448) | success | `npm ci`, `npm run typecheck`, `npm test` (21 файл, 166 тестов), `npm run build`, `cargo check` |
+| Release (`release.yml`, тег `v0.2.2`) | [53156303516](https://github.com/AnskillMer/Tauri-Studio/actions/runs/53156303516) | success (Linux x64, Windows x64, публикация) | сборка Linux x64 (deb, rpm, AppImage) и Windows x64 (NSIS, MSI) с подписью updater; публикация GitHub Release из `scripts/publish-release.mjs` |
+
+Опубликованный релиз: <https://github.com/AnskillMer/Tauri-Studio/releases/tag/v0.2.2> (не черновик и не предрелиз). В нём 11 ассетов: `Tauri-Studio_0.2.2_amd64.AppImage` (86022648 байт), `Tauri-Studio_0.2.2_amd64.deb` (7938770 байт), `Tauri-Studio-0.2.2-1.x86_64.rpm` (7946729 байта), `Tauri-Studio_0.2.2_x64-setup.exe` (6029849 байт), `Tauri-Studio_0.2.2_x64_en-US.msi` (7479296 байт), их `.sig` и `latest.json` (9147 байт). Проверено, что `https://github.com/AnskillMer/Tauri-Studio/releases/latest/download/latest.json` отдаёт версию `0.2.2` и 7 платформ с непустыми подписями.
+
 ## Что не проверялось
 
 - **Нативные команды постоянного ключа** `ensure_permanent_android_key` и `load_permanent_android_key` не запускались в живом окне Tauri: проверены чтение кода и `cargo check`, а аргументы `keytool` — ручным запуском вне приложения. Генерация ключа кнопкой в настольной сборке требует отдельной проверки на машине с установленным JDK.
