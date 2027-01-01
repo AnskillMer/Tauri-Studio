@@ -314,7 +314,7 @@ export const useStudio = create<StudioState>((set, get) => ({
       level: 'info',
       message: bootEnvelope
         ? `Сессия восстановлена из автосохранения (${new Date(bootEnvelope.savedAt).toLocaleString('ru-RU')}).`
-        : 'Добро пожаловать в Tauri Studio 0.1.3. Документация — в меню «Справка».',
+        : 'Добро пожаловать в Tauri Studio 0.1.4. Документация — в меню «Справка».',
     },
   ],
   problems: [],

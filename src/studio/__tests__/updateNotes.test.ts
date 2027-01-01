@@ -124,16 +124,16 @@ describe('humanizeUpdateError', () => {
 });
 
 describe('метаданные приложения', () => {
-  it('содержат версию 0.1.3, лицензию MPL-2.0 и репозиторий AnskillMer/Tauri-Studio', () => {
-    expect(APP_VERSION).toBe('0.1.3');
+  it('содержат версию 0.1.4, лицензию MPL-2.0 и репозиторий AnskillMer/Tauri-Studio', () => {
+    expect(APP_VERSION).toBe('0.1.4');
     expect(APP_LICENSE).toBe('MPL-2.0');
     expect(APP_REPO).toBe('AnskillMer/Tauri-Studio');
     expect(APP_UPDATE_MANIFEST_URL).toBe('https://github.com/AnskillMer/Tauri-Studio/releases/latest/download/latest.json');
   });
 });
 
-describe('заметки релиза docs/releases/v0.1.3.md', () => {
-  const notes = readFileSync(resolve(process.cwd(), 'docs/releases/v0.1.3.md'), 'utf8');
+describe('заметки релиза docs/releases/v0.1.4.md', () => {
+  const notes = readFileSync(resolve(process.cwd(), 'docs/releases/v0.1.4.md'), 'utf8');
 
   it('содержат русскую и английскую части и разбираются на блоки', () => {
     const sections = parseUpdateNotes(notes);
@@ -142,11 +142,11 @@ describe('заметки релиза docs/releases/v0.1.3.md', () => {
     expect(sections.ru).toContain('MPL-2.0');
     expect(sections.en).toContain('MPL-2.0');
     expect(sections.ru).toContain('Автообновление');
-    expect(sections.ru).toContain('Умная установка');
-    expect(sections.ru).toContain('Обучение для новичков');
+    expect(sections.ru).toContain('npm-пакеты');
+    expect(sections.ru).toContain('70 параметров');
     expect(sections.en).toContain('Auto-update');
-    expect(sections.en).toContain('Smart environment setup');
-    expect(sections.en).toContain('Beginner guide');
+    expect(sections.en).toContain('npm packages');
+    expect(sections.en).toContain('70 settings');
     expect(notesToBlocks(sections.ru).length).toBeGreaterThan(5);
     expect(notesToBlocks(sections.en).length).toBeGreaterThan(5);
   });

@@ -482,7 +482,7 @@ export default function BuildManager() {
     setResult(null);
     setSelectedHistoryId(null);
     const startedAt = Date.now();
-    setLogText(`Tauri Studio 0.1.3 · подготовка сборки ${TARGET_LABELS[target]} (${formatInfo.label}, ${debug ? 'debug' : 'release'})…\nПроект «${project.name}» ${project.settings.appVersion} · ${project.settings.identifier}${activeProfile ? `\nПрофиль подписи: ${activeProfile.name}` : '\nПрофиль подписи не выбран — сборка без пользовательской подписи.'}${signingWarnings}\nnpm-пакеты: ${npmResolution.dependencies.map((item) => `${item.name}@${item.version}`).join(', ')}\n`);
+    setLogText(`Tauri Studio 0.1.4 · подготовка сборки ${TARGET_LABELS[target]} (${formatInfo.label}, ${debug ? 'debug' : 'release'})…\nПроект «${project.name}» ${project.settings.appVersion} · ${project.settings.identifier}${activeProfile ? `\nПрофиль подписи: ${activeProfile.name}` : '\nПрофиль подписи не выбран — сборка без пользовательской подписи.'}${signingWarnings}\nnpm-пакеты: ${npmResolution.dependencies.map((item) => `${item.name}@${item.version}`).join(', ')}\n`);
     try {
       let signing: SigningPayload | null = activeProfile ? buildSigningPayload(activeProfile) : null;
       if (activeProfile && isPermanentProfile(activeProfile) && !appSettings.signAutoLoadPermanent) {

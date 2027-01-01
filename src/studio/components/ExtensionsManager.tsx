@@ -241,7 +241,7 @@ export default function ExtensionsManager() {
         <section className="extensions-section">
           <div className="extensions-head">
             <h4><Puzzle size={15} /> Каталог <span className="meta-count">{allPackages.length}</span></h4>
-            <small>Локальный каталог Tauri Studio 0.1.3: {catalog.length} проверенных пакета. Библиотеки каталога подключаются к новому проекту автоматически, а зависимости пакетов доустанавливаются сами. Удалённого реестра в этой версии нет — новые расширения подключаются импортом манифеста.</small>
+            <small>Локальный каталог Tauri Studio 0.1.4: {catalog.length} проверенных пакета. Библиотеки каталога подключаются к новому проекту автоматически, а зависимости пакетов доустанавливаются сами. Удалённого реестра в этой версии нет — новые расширения подключаются импортом манифеста.</small>
           </div>
           <div className="extensions-list">
             {allPackages.map((pkg) => {

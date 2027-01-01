@@ -1,6 +1,6 @@
-# Tauri Studio 0.1.3
+# Tauri Studio 0.1.4
 
-Визуальная среда разработки приложений на React, TypeScript и Tauri 2. Цели сборки и подписи проектов: **Windows, Linux, Android, macOS и iOS** (macOS-пакеты собираются на macOS, iOS — на macOS с Xcode). Само приложение **Tauri Studio не выпускается для macOS и iOS до 2032 года**. Версия продукта **0.1.3** содержит ровно восемь этапов разработки; версия формата проекта остаётся 0.1.0. Исходный код открыт под лицензией **Mozilla Public License 2.0 (MPL-2.0)** — см. [`LICENSE`](LICENSE). Репозиторий публичный: <https://github.com/AnskillMer/Tauri-Studio>, готовые сборки и автообновление — в [GitHub Releases](https://github.com/AnskillMer/Tauri-Studio/releases).
+Визуальная среда разработки приложений на React, TypeScript и Tauri 2. Цели сборки и подписи проектов: **Windows, Linux, Android, macOS и iOS** (macOS-пакеты собираются на macOS, iOS — на macOS с Xcode). Само приложение **Tauri Studio не выпускается для macOS и iOS до 2032 года**. Версия продукта **0.1.4** содержит ровно восемь этапов разработки; версия формата проекта остаётся 0.1.0. Исходный код открыт под лицензией **Mozilla Public License 2.0 (MPL-2.0)** — см. [`LICENSE`](LICENSE). Репозиторий публичный: <https://github.com/AnskillMer/Tauri-Studio>, готовые сборки и автообновление — в [GitHub Releases](https://github.com/AnskillMer/Tauri-Studio/releases).
 
 Tauri Studio — это IDE, в которой приложение собирается визуально: компоненты перетаскиваются на холст, стили и логика настраиваются без кода, а на выходе получается готовый к сборке Tauri-проект с React-исходниками. Предпросмотр внутри IDE и сгенерированное приложение используют один и тот же runtime, поэтому поведение в редакторе и в сборке совпадает.
 

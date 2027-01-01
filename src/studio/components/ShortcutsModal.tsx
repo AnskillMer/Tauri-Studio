@@ -68,7 +68,7 @@ export default function ShortcutsModal() {
   return (
     <Modal
       title="Горячие клавиши"
-      subtitle={`Tauri Studio 0.1.3 · показаны сочетания для ${IS_MAC ? 'macOS (⌘)' : 'Windows/Linux (Ctrl)'}`}
+      subtitle={`Tauri Studio 0.1.4 · показаны сочетания для ${IS_MAC ? 'macOS (⌘)' : 'Windows/Linux (Ctrl)'}`}
       icon={<Keyboard size={17} />}
       size="lg"
       className="shortcuts-modal"
